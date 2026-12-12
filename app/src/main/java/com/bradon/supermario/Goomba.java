@@ -19,6 +19,7 @@ final class Goomba {
 
     private boolean alive = true;
     private boolean squashed;
+    private boolean stomped;
     private float squashTimer;
     private float animTimer;
 
@@ -71,10 +72,20 @@ final class Goomba {
                 squash();
                 player.bounce();
                 player.addScore(100);
+                stomped = true;
             } else {
                 player.hurt();
             }
         }
+    }
+
+    /** @return true exactly once after this enemy has been stomped, for one-shot reactions */
+    boolean consumeStomped() {
+        if (stomped) {
+            stomped = false;
+            return true;
+        }
+        return false;
     }
 
     private boolean onGround() {

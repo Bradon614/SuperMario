@@ -45,6 +45,8 @@ final class Player {
     private boolean jumpInProgress;
     /** Bumped on every death, so the view can react (snap the camera back, etc). */
     private int deathCount;
+    /** Set when damage is taken, consumed by the view to play a one-shot reaction. */
+    private boolean hurtPending;
 
     private int lives = 3;
     private int coins;
@@ -52,6 +54,9 @@ final class Player {
 
     private float runAnimTimer;
     private float animTimer;
+    /** Movement input captured each update, used to derive the skid pose. */
+    private boolean inputLeft;
+    private boolean inputRight;
 
     Player(float x, float y) {
         this.x = x;
@@ -96,6 +101,8 @@ final class Player {
     }
 
     void update(float deltaSeconds, boolean left, boolean right, boolean jumpHeld) {
+        inputLeft = left;
+        inputRight = right;
         animTimer += deltaSeconds;
         if (invulnerableTimer > 0f) {
             invulnerableTimer -= deltaSeconds;
@@ -254,6 +261,15 @@ final class Player {
         teleport(START_X, START_Y);
     }
 
+    /** @return true exactly once after damage was taken, for one-shot reactions such as sound */
+    boolean consumeHurt() {
+        if (hurtPending) {
+            hurtPending = false;
+            return true;
+        }
+        return false;
+    }
+
     /**
      * Costs one life and grants the temporary invulnerability window.
      *
@@ -265,6 +281,7 @@ final class Player {
         invulnerable = true;
         invulnerableTimer = INVULNERABLE_TIME;
         jumpInProgress = false;
+        hurtPending = true;
         deathCount++;
     }
 
@@ -332,6 +349,12 @@ final class Player {
         return Math.abs(velocityX) > 0.25f;
     }
 
+    /** @return true while the player is braking against held input in the opposite direction */
+    boolean isSkidding() {
+        return onGround && velocityX > 0.6f && inputLeft
+                || onGround && velocityX < -0.6f && inputRight;
+    }
+
     int getLives() {
         return lives;
     }
@@ -348,7 +371,11 @@ final class Player {
         return animTimer;
     }
 
-    float getRunAnimTimer() {
-        return runAnimTimer;
+    /**
+     * @return the current run-cycle step, 0..3, advancing with distance travelled so the
+     *         animation speeds up and slows down with the player
+     */
+    int getRunStep() {
+        return ((int) runAnimTimer / 8) % 4;
     }
 }

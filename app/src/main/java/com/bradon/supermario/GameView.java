@@ -46,35 +46,14 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     static final int VIEW_WIDTH = 320;
     static final int VIEW_HEIGHT = 240;
 
+    /** Grid row the flag cloth hangs from, so it is drawn once per pole. */
+    private static final int FIRST_FLAG_ROW = Level.FIRST_ROW;
+
     /** Camera viewport height, in logical pixels. */
     private static final int CAMERA_HEIGHT = Level.ROWS * Level.TILE_SIZE;
     private static final float GROUND_SURFACE_Y = Level.GROUND_ROW * Level.TILE_SIZE;
     private static final int STARTING_TIME = 300;
 
-    // ------------------------------------------------------------------ colors --
-
-    private static final int COLOR_SKY = Color.rgb(107, 140, 255);
-    private static final int COLOR_GROUND = Color.rgb(196, 122, 60);
-    private static final int COLOR_GROUND_TOP = Color.rgb(96, 200, 96);
-    private static final int COLOR_GROUND_EDGE = Color.rgb(140, 82, 36);
-    private static final int COLOR_BRICK = Color.rgb(190, 86, 44);
-    private static final int COLOR_BRICK_LINE = Color.rgb(120, 50, 24);
-    private static final int COLOR_QUESTION = Color.rgb(240, 186, 42);
-    private static final int COLOR_QUESTION_DARK = Color.rgb(168, 112, 16);
-    private static final int COLOR_USED = Color.rgb(150, 104, 60);
-    private static final int COLOR_PIPE = Color.rgb(56, 176, 72);
-    private static final int COLOR_PIPE_DARK = Color.rgb(28, 112, 44);
-    private static final int COLOR_FLAG = Color.rgb(228, 228, 228);
-    private static final int COLOR_COIN = Color.rgb(255, 208, 48);
-    private static final int COLOR_COIN_DARK = Color.rgb(196, 140, 16);
-    private static final int COLOR_GOOMBA = Color.rgb(146, 78, 36);
-    private static final int COLOR_GOOMBA_DARK = Color.rgb(92, 44, 18);
-    private static final int COLOR_OVERLAY = Color.argb(170, 0, 0, 0);
-    private static final int COLOR_HUD_TEXT = Color.rgb(255, 255, 255);
-    private static final int COLOR_HUD_SHADOW = Color.argb(160, 0, 0, 0);
-    private static final int COLOR_BUTTON = Color.argb(72, 255, 255, 255);
-    private static final int COLOR_BUTTON_BORDER = Color.argb(150, 255, 255, 255);
-    private static final int COLOR_BUTTON_ACTIVE = Color.argb(120, 255, 255, 255);
 
     // ------------------------------------------------------------------ paints --
 
@@ -89,6 +68,8 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private GameThread thread;
     private final Matrix canvasMatrix = new Matrix();
+    private final RectF hudPanelRect = new RectF();
+    private final RectF uiRect = new RectF();
 
     private int gameState = STATE_MENU;
     /** True while the activity is not visible; freezes the loop without showing a menu. */
@@ -122,8 +103,11 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean jumpReleased = true;
     private boolean restartRequested;
 
-    GameView(Context context) {
+    private final Audio audio;
+
+    GameView(Context context, Audio audio) {
         super(context);
+        this.audio = audio;
         getHolder().addCallback(this);
         setFocusable(true);
 
@@ -138,18 +122,18 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         shadowPaint.setAntiAlias(false);
         shadowPaint.setFakeBoldText(true);
-        shadowPaint.setColor(COLOR_HUD_SHADOW);
+        shadowPaint.setColor(Palette.HUD_SHADOW);
 
         buttonPaint.setStyle(Paint.Style.FILL);
-        buttonPaint.setColor(COLOR_BUTTON);
+        buttonPaint.setColor(Palette.BUTTON);
         buttonPaint.setAntiAlias(true);
 
         buttonBorderPaint.setStyle(Paint.Style.STROKE);
         buttonBorderPaint.setStrokeWidth(2f);
-        buttonBorderPaint.setColor(COLOR_BUTTON_BORDER);
+        buttonBorderPaint.setColor(Palette.BUTTON_BORDER);
         buttonBorderPaint.setAntiAlias(true);
 
-        overlayPaint.setColor(COLOR_OVERLAY);
+        overlayPaint.setColor(Palette.OVERLAY);
 
         bestScore = loadBestScore();
         // Load level 1 so the title screen shows a real level behind the menu.
@@ -254,6 +238,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     /** Re-arms the timer, inputs and state machine after a level (re)load. */
     private void resetLevelState() {
+        audio.startMusic();
         timeLeft = STARTING_TIME;
         timeAccumulator = 0f;
         stateTimer = 0f;
@@ -326,6 +311,18 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     /** Geometry of the pause button, in logical pixels. */
     private static final float PAUSE_BTN_SIZE = 20f;
     private static final float PAUSE_BTN_MARGIN = 6f;
+
+    /** Geometry of the mute button, sitting immediately left of the pause button. */
+    private static float muteButtonX() {
+        return VIEW_WIDTH - PAUSE_BTN_SIZE * 2f - PAUSE_BTN_MARGIN * 4f;
+    }
+
+    private boolean isMuteButtonHit(float logicalX, float logicalY) {
+        float x = muteButtonX();
+        return logicalX >= x && logicalX <= x + PAUSE_BTN_SIZE
+                && logicalY >= PAUSE_BTN_MARGIN
+                && logicalY <= PAUSE_BTN_MARGIN + PAUSE_BTN_SIZE;
+    }
 
     /** @return true when the given logical point is inside the pause button */
     private boolean isPauseButtonHit(float logicalX, float logicalY) {
@@ -430,14 +427,18 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int ZONE_RIGHT = 1;
     private static final int ZONE_JUMP = 2;
     private static final int ZONE_PAUSE = 3;
+    private static final int ZONE_MUTE = 4;
 
     private int zoneFor(float x, float y) {
         float logicalX = toLogicalX(x);
         float logicalY = toLogicalY(y);
 
-        // The pause button wins over everything else so it is always reachable.
+        // The HUD buttons win over everything else so they stay reachable.
         if (isPauseButtonHit(logicalX, logicalY)) {
             return ZONE_PAUSE;
+        }
+        if (isMuteButtonHit(logicalX, logicalY)) {
+            return ZONE_MUTE;
         }
 
         // Jump button: a circle in the lower right corner.
@@ -476,6 +477,10 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // Pause / resume button, and tapping the pause overlay to dismiss it.
         if (zone == ZONE_PAUSE) {
             togglePause();
+            return;
+        }
+        if (zone == ZONE_MUTE) {
+            audio.toggleMute();
             return;
         }
         if (gameState == STATE_PAUSED) {
@@ -578,6 +583,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
                         commitScore();
                         gameState = STATE_VICTORY;
                         stateTimer = 0f;
+                        audio.play(Audio.VICTORY);
                     } else {
                         advanceLevel();
                     }
@@ -593,6 +599,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (inputJump) {
             if (jumpReleased && player.tryJump()) {
                 jumpReleased = false;
+                audio.play(Audio.JUMP);
             }
         } else {
             jumpReleased = true;
@@ -609,9 +616,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
 
         if (player.getLives() <= 0) {
-            commitScore();
-            gameState = STATE_GAME_OVER;
-            stateTimer = 0f;
+            onGameOver();
             return;
         }
 
@@ -664,6 +669,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             if (Level.tileAt(col, row) == Level.T_QUESTION) {
                 Level.setTile(col, row, Level.T_USED);
                 player.collectCoin();
+                audio.play(Audio.BUMP);
                 floatingTexts.add(new FloatingText(
                         "+200", col * Level.TILE_SIZE + 2f, row * Level.TILE_SIZE - 6f));
             }
@@ -675,6 +681,12 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         while (iterator.hasNext()) {
             Goomba goomba = iterator.next();
             goomba.update(deltaSeconds, player);
+            if (goomba.consumeStomped()) {
+                audio.play(Audio.STOMP);
+            }
+            if (player.consumeHurt()) {
+                audio.play(Audio.HURT);
+            }
             if (goomba.isAlive() && goomba.getX() < camera.getX() - 64f) {
                 // Enemies far behind the camera are removed to keep the loop cheap.
                 iterator.remove();
@@ -686,10 +698,17 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
 
         if (player.getLives() <= 0) {
-            commitScore();
-            gameState = STATE_GAME_OVER;
-            stateTimer = 0f;
+            onGameOver();
         }
+    }
+
+    /** Ends the run: records the score, stops the music and plays the game over jingle. */
+    private void onGameOver() {
+        commitScore();
+        gameState = STATE_GAME_OVER;
+        stateTimer = 0f;
+        audio.stopMusic();
+        audio.play(Audio.GAME_OVER);
     }
 
     private void updateCoins(float deltaSeconds) {
@@ -699,6 +718,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             coin.update(deltaSeconds, player);
             if (coin.isCollected()) {
                 floatingTexts.add(new FloatingText("+200", coin.getX() - 4f, coin.getY() - 4f));
+                audio.play(Audio.COIN);
                 iterator.remove();
             }
         }
@@ -721,6 +741,8 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     gameState = STATE_LEVEL_CLEAR;
                     stateTimer = 0f;
                     player.addScore(1000 + timeLeft * 10);
+                    audio.stopMusic();
+                    audio.play(Audio.LEVEL_CLEAR);
                     return;
                 }
             }
@@ -769,17 +791,61 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         canvas.restore();
     }
 
+    /** Sky gradient plus the parallax scenery layers, drawn furthest first. */
     private void drawSky(Canvas canvas) {
-        fillPaint.setColor(COLOR_SKY);
-        canvas.drawRect(0f, 0f, VIEW_WIDTH, CAMERA_HEIGHT, fillPaint);
+        float horizon = CAMERA_HEIGHT;
+        fillPaint.setColor(Palette.SKY_TOP);
+        canvas.drawRect(0f, 0f, VIEW_WIDTH, horizon * 0.45f, fillPaint);
+        fillPaint.setColor(Palette.SKY_MID);
+        canvas.drawRect(0f, horizon * 0.45f, VIEW_WIDTH, horizon * 0.75f, fillPaint);
+        fillPaint.setColor(Palette.SKY_LOW);
+        canvas.drawRect(0f, horizon * 0.75f, VIEW_WIDTH, horizon, fillPaint);
+
+        drawCloudLayer(canvas);
+        drawHillLayer(canvas);
+    }
+
+    /** Far parallax layer: clouds scrolling at a quarter of the camera speed. */
+    private void drawCloudLayer(Canvas canvas) {
+        float offset = camera.getX() * 0.25f;
+        float span = Math.max(Level.widthPx(), VIEW_WIDTH) + VIEW_WIDTH;
+        for (int i = 0; i < 7; i++) {
+            float x = (i * 260f + 60f - offset) % span;
+            if (x < -60f) {
+                x += span;
+            }
+            float y = 16f + (i % 3) * 22f;
+            float scale = 0.8f + (i % 3) * 0.25f;
+            GameArt.drawCloud(canvas, fillPaint, x, y, scale);
+        }
+    }
+
+    /** Mid parallax layer: hills sitting on the horizon at half camera speed. */
+    private void drawHillLayer(Canvas canvas) {
+        float offset = camera.getX() * 0.5f;
+        float baseY = CAMERA_HEIGHT;
+        float span = Math.max(Level.widthPx(), VIEW_WIDTH) + 200f;
+        for (int i = 0; i < 9; i++) {
+            float x = (i * 210f + 40f - offset) % span;
+            if (x < -140f) {
+                x += span;
+            }
+            boolean near = (i % 2) == 0;
+            GameArt.drawHill(canvas, fillPaint, x, baseY, 120f, near ? 58f : 40f,
+                    near ? Palette.HILL_NEAR : Palette.HILL_FAR);
+        }
     }
 
     private void drawTiles(Canvas canvas) {
         int cameraX = (int) camera.getX();
         int firstCol = cameraX / Level.TILE_SIZE;
         int lastCol = firstCol + VIEW_WIDTH / Level.TILE_SIZE + 2;
+        int cols = Level.cols();
 
         for (int col = firstCol; col <= lastCol; col++) {
+            if (col < 0 || col >= cols) {
+                continue;
+            }
             for (int row = 0; row < Level.ROWS; row++) {
                 int tile = Level.tileAt(col, row);
                 if (tile == Level.T_EMPTY) {
@@ -787,71 +853,11 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 }
                 float x = col * Level.TILE_SIZE - cameraX;
                 float y = row * Level.TILE_SIZE;
-                drawTile(canvas, tile, x, y);
-            }
-        }
-    }
-
-    private void drawTile(Canvas canvas, int tile, float x, float y) {
-        float size = Level.TILE_SIZE;
-        switch (tile) {
-            case Level.T_GROUND:
-                fillPaint.setColor(COLOR_GROUND);
-                canvas.drawRect(x, y, x + size, y + size, fillPaint);
-                fillPaint.setColor(COLOR_GROUND_TOP);
-                canvas.drawRect(x, y, x + size, y + 5f, fillPaint);
-                fillPaint.setColor(COLOR_GROUND_EDGE);
-                canvas.drawRect(x + 2f, y + 7f, x + 5f, y + 10f, fillPaint);
-                canvas.drawRect(x + 9f, y + 11f, x + 12f, y + 14f, fillPaint);
-                break;
-            case Level.T_BRICK:
-                fillPaint.setColor(COLOR_BRICK);
-                canvas.drawRect(x, y, x + size, y + size, fillPaint);
-                fillPaint.setColor(COLOR_BRICK_LINE);
-                canvas.drawRect(x, y + 7f, x + size, y + 8f, fillPaint);
-                canvas.drawRect(x + 7f, y, x + 8f, y + 7f, fillPaint);
-                canvas.drawRect(x + 3f, y + 8f, x + 4f, y + size, fillPaint);
-                canvas.drawRect(x + 12f, y + 8f, x + 13f, y + size, fillPaint);
-                break;
-            case Level.T_QUESTION:
-            case Level.T_USED:
-                fillPaint.setColor(tile == Level.T_QUESTION ? COLOR_QUESTION : COLOR_USED);
-                canvas.drawRect(x, y, x + size, y + size, fillPaint);
-                fillPaint.setColor(tile == Level.T_QUESTION ? COLOR_QUESTION_DARK : COLOR_GROUND_EDGE);
-                canvas.drawRect(x, y, x + size, y + 2f, fillPaint);
-                canvas.drawRect(x, y + size - 2f, x + size, y + size, fillPaint);
-                canvas.drawRect(x, y, x + 2f, y + size, fillPaint);
-                canvas.drawRect(x + size - 2f, y, x + size, y + size, fillPaint);
-                if (tile == Level.T_QUESTION) {
-                    fillPaint.setColor(COLOR_BRICK_LINE);
-                    canvas.drawRect(x + 6f, y + 5f, x + 10f, y + 7f, fillPaint);
-                    canvas.drawRect(x + 9f, y + 7f, x + 11f, y + 9f, fillPaint);
-                    canvas.drawRect(x + 7f, y + 9f, x + 10f, y + 11f, fillPaint);
-                    canvas.drawRect(x + 7f, y + 13f, x + 9f, y + 14f, fillPaint);
+                GameArt.drawTile(canvas, fillPaint, tile, x, y);
+                if (tile == Level.T_FLAG && row == FIRST_FLAG_ROW) {
+                    GameArt.drawFlagCloth(canvas, fillPaint, x + 4f, y + 1f);
                 }
-                break;
-            case Level.T_PIPE:
-                fillPaint.setColor(COLOR_PIPE);
-                canvas.drawRect(x, y, x + size, y + size, fillPaint);
-                fillPaint.setColor(COLOR_PIPE_DARK);
-                canvas.drawRect(x, y, x + size, y + 3f, fillPaint);
-                canvas.drawRect(x, y, x + 3f, y + size, fillPaint);
-                break;
-            case Level.T_FLAG:
-                fillPaint.setColor(COLOR_FLAG);
-                canvas.drawRect(x + 6f, y, x + 9f, y + size, fillPaint);
-                fillPaint.setColor(Color.rgb(232, 60, 60));
-                canvas.drawRect(x + 9f, y + 2f, x + 15f, y + 8f, fillPaint);
-                break;
-            case Level.T_COIN:
-                // A static coin standing on the ground, drawn like the spinning ones.
-                fillPaint.setColor(COLOR_COIN);
-                canvas.drawRect(x + 4f, y + 3f, x + 12f, y + 13f, fillPaint);
-                fillPaint.setColor(COLOR_COIN_DARK);
-                canvas.drawRect(x + 7f, y + 5f, x + 9f, y + 11f, fillPaint);
-                break;
-            default:
-                break;
+            }
         }
     }
 
@@ -860,17 +866,12 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         for (Coin coin : coins) {
             float x = coin.getX() - cameraX;
             float y = coin.getY();
-            if (x < -20f || x > VIEW_WIDTH + 20f) {
+            if (x < -24f || x > VIEW_WIDTH + 24f) {
                 continue;
             }
-            // Spin effect: the coin width oscillates with the animation phase.
-            float wobble = Math.abs((float) Math.cos(coin.getPhase()));
-            float halfWidth = Math.max(1.5f, Coin.SIZE / 2f * wobble);
-            float centerX = x + Coin.SIZE / 2f;
-            fillPaint.setColor(COLOR_COIN);
-            canvas.drawRect(centerX - halfWidth, y, centerX + halfWidth, y + Coin.SIZE, fillPaint);
-            fillPaint.setColor(COLOR_COIN_DARK);
-            canvas.drawRect(centerX - halfWidth, y + Coin.SIZE - 2f, centerX + halfWidth, y + Coin.SIZE, fillPaint);
+            // The spin is a horizontal squash driven by the coin's own phase.
+            float scaleX = Math.abs((float) Math.cos(coin.getPhase()));
+            GameArt.drawCoin(canvas, fillPaint, x, y, scaleX);
         }
     }
 
@@ -882,94 +883,30 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 continue;
             }
             if (goomba.isSquashed()) {
-                fillPaint.setColor(COLOR_GOOMBA_DARK);
-                canvas.drawRect(x, goomba.getY() + Goomba.height() - 5f,
-                        x + Goomba.width(), goomba.getY() + Goomba.height(), fillPaint);
-                continue;
+                GameArt.drawGoombaSquashed(canvas, fillPaint, x, goomba.getY());
+            } else {
+                boolean footPhase = ((int) (goomba.getAnimTimer() * 6f)) % 2 == 0;
+                GameArt.drawGoomba(canvas, fillPaint, x, goomba.getY(), footPhase);
             }
-            drawGoomba(canvas, x, goomba.getY(), goomba.getAnimTimer());
         }
     }
 
-    private void drawGoomba(Canvas canvas, float x, float y, float animTimer) {
-        float w = Goomba.width();
-        float h = Goomba.height();
-
-        fillPaint.setColor(COLOR_GOOMBA);
-        canvas.drawRect(x, y + 2f, x + w, y + h - 3f, fillPaint);
-        canvas.drawRect(x + 2f, y, x + w - 2f, y + 3f, fillPaint);
-
-        // Eyes.
-        fillPaint.setColor(Color.WHITE);
-        canvas.drawRect(x + 3f, y + 4f, x + 5f, y + 7f, fillPaint);
-        canvas.drawRect(x + 9f, y + 4f, x + 11f, y + 7f, fillPaint);
-        fillPaint.setColor(Color.BLACK);
-        canvas.drawRect(x + 3f, y + 5f, x + 4f, y + 7f, fillPaint);
-        canvas.drawRect(x + 10f, y + 5f, x + 11f, y + 7f, fillPaint);
-
-        // Feet alternate to suggest walking.
-        boolean leftForward = ((int) (animTimer * 6f)) % 2 == 0;
-        fillPaint.setColor(COLOR_GOOMBA_DARK);
-        float footY = y + h - 3f;
-        canvas.drawRect(leftForward ? x : x - 1f, footY, x + 6f, y + h, fillPaint);
-        canvas.drawRect(leftForward ? x + w - 6f : x + w, footY, x + w + 1f, y + h, fillPaint);
-    }
-
     private void drawPlayer(Canvas canvas) {
-        // Blink while invulnerable so the state is visible.
+        // Blink while invulnerable so the state is readable at a glance.
         if (player.isInvulnerable() && ((int) (player.getAnimTimer() * 12f)) % 2 == 0) {
             return;
         }
 
-        float x = player.getX() - camera.getX();
-        float y = player.getY();
-
-        float bodyY = y;
-        float bodyH = Player.HEIGHT;
         boolean walking = player.isMoving();
-        boolean airborne = !player.isOnGround();
-        boolean stepFlip = walking && ((int) player.getRunAnimTimer() % 2 == 0);
+        // The run animation advances with distance travelled, so it automatically slows with
+        // the player and cannot drift. Stepping it every 8 units of travel yields four clear
+        // poses: contact, pass, contact, pass.
+        int step = player.getRunStep();
+        boolean frameA = walking && (step == 1 || step == 3);
+        boolean frameB = walking && (step >= 2);
 
-        // Legs.
-        fillPaint.setColor(Color.rgb(40, 60, 200));
-        if (airborne) {
-            canvas.drawRect(x + 1f, bodyY + bodyH - 5f, x + 5f, bodyY + bodyH - 1f, fillPaint);
-            canvas.drawRect(x + Player.WIDTH - 5f, bodyY + bodyH - 6f, x + Player.WIDTH - 1f, bodyY + bodyH - 2f, fillPaint);
-        } else if (stepFlip) {
-            canvas.drawRect(x + 1f, bodyY + bodyH - 4f, x + 5f, bodyY + bodyH, fillPaint);
-            canvas.drawRect(x + Player.WIDTH - 5f, bodyY + bodyH - 3f, x + Player.WIDTH - 1f, bodyY + bodyH, fillPaint);
-        } else {
-            canvas.drawRect(x + 2f, bodyY + bodyH - 4f, x + 6f, bodyY + bodyH, fillPaint);
-            canvas.drawRect(x + Player.WIDTH - 6f, bodyY + bodyH - 4f, x + Player.WIDTH - 2f, bodyY + bodyH, fillPaint);
-        }
-
-        // Overalls / torso.
-        fillPaint.setColor(Color.rgb(228, 46, 38));
-        canvas.drawRect(x, bodyY + 5f, x + Player.WIDTH, bodyY + bodyH - 4f, fillPaint);
-
-        // Arms.
-        fillPaint.setColor(Color.rgb(228, 46, 38));
-        if (airborne) {
-            canvas.drawRect(x - 1f, bodyY + 3f, x + 2f, bodyY + 7f, fillPaint);
-            canvas.drawRect(x + Player.WIDTH - 2f, bodyY + 3f, x + Player.WIDTH + 1f, bodyY + 7f, fillPaint);
-        } else {
-            canvas.drawRect(x - 1f, bodyY + 6f, x + 2f, bodyY + 10f, fillPaint);
-            canvas.drawRect(x + Player.WIDTH - 2f, bodyY + 6f, x + Player.WIDTH + 1f, bodyY + 10f, fillPaint);
-        }
-
-        // Head and cap, always facing the walking direction.
-        float headY = bodyY;
-        fillPaint.setColor(Color.rgb(255, 205, 154));
-        canvas.drawRect(x, headY, x + Player.WIDTH, headY + 6f, fillPaint);
-        fillPaint.setColor(Color.rgb(228, 46, 38));
-        canvas.drawRect(x, headY - 1f, x + Player.WIDTH, headY + 2f, fillPaint);
-        canvas.drawRect(player.isFacingRight() ? x + Player.WIDTH - 5f : x, headY + 1f,
-                player.isFacingRight() ? x + Player.WIDTH : x + 5f, headY + 3f, fillPaint);
-
-        // Eye.
-        fillPaint.setColor(Color.rgb(30, 30, 40));
-        float eyeX = player.isFacingRight() ? x + Player.WIDTH - 5f : x + 3f;
-        canvas.drawRect(eyeX, headY + 3f, eyeX + 2f, headY + 5f, fillPaint);
+        GameArt.drawPlayer(canvas, fillPaint, player.getX() - camera.getX(), player.getY(),
+                frameA, frameB, player.isFacingRight(), !player.isOnGround(), player.isSkidding());
     }
 
     private void drawFloatingTexts(Canvas canvas) {
@@ -989,7 +926,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private void drawHud(Canvas canvas) {
-        textPaint.setColor(COLOR_HUD_TEXT);
+        textPaint.setColor(Palette.HUD_TEXT);
         textPaint.setAlpha(255);
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setTextSize(9f);
@@ -999,6 +936,10 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         shadowPaint.setTextSize(9f);
         shadowPaint.setTextAlign(Paint.Align.LEFT);
         shadowPaint.setAlpha(255);
+
+        // Legibility panel behind the HUD so text stays readable against bright sky.
+        hudPanelRect.set(4f, 3f, VIEW_WIDTH - 4f, 28f);
+        GameArt.drawPanel(canvas, fillPaint, hudPanelRect, 0x33000000, 0x22FFFFFF);
 
         String score = "SCORE " + player.getScore();
         String coins = "COINS " + player.getCoins();
@@ -1015,14 +956,14 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // Current stage, e.g. "1-2", tucked under the timer.
         textPaint.setTextSize(8f);
         shadowPaint.setTextSize(8f);
-        drawTextShadowed(canvas, level, VIEW_WIDTH - PAUSE_BTN_SIZE - PAUSE_BTN_MARGIN * 3f, 24f,
+        drawTextShadowed(canvas, level, muteButtonX() - PAUSE_BTN_MARGIN, 24f,
                 Paint.Align.RIGHT);
         textPaint.setTextSize(9f);
         shadowPaint.setTextSize(9f);
 
         drawTextShadowed(canvas, lives, VIEW_WIDTH * 0.45f, 12f, Paint.Align.CENTER);
 
-        drawTextShadowed(canvas, time, VIEW_WIDTH - PAUSE_BTN_SIZE - PAUSE_BTN_MARGIN * 3f, 12f,
+        drawTextShadowed(canvas, time, muteButtonX() - PAUSE_BTN_MARGIN, 12f,
                 Paint.Align.RIGHT);
 
         textPaint.setTextAlign(Paint.Align.LEFT);
@@ -1049,11 +990,11 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // Jump button.
         float jumpCx = VIEW_WIDTH - 42f;
         float jumpCy = VIEW_HEIGHT - 46f;
-        buttonPaint.setColor(jumpActive ? COLOR_BUTTON_ACTIVE : COLOR_BUTTON);
+        buttonPaint.setColor(jumpActive ? Palette.BUTTON_ACTIVE : Palette.BUTTON);
         canvas.drawCircle(jumpCx, jumpCy, 26f, buttonPaint);
         canvas.drawCircle(jumpCx, jumpCy, 26f, buttonBorderPaint);
 
-        textPaint.setColor(COLOR_HUD_TEXT);
+        textPaint.setColor(Palette.HUD_TEXT);
         textPaint.setTextSize(11f);
         textPaint.setTextAlign(Paint.Align.CENTER);
         canvas.drawText("<", 29f, VIEW_HEIGHT - 16f, textPaint);
@@ -1064,15 +1005,30 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float pauseX = VIEW_WIDTH - PAUSE_BTN_MARGIN - PAUSE_BTN_SIZE;
         float pauseY = PAUSE_BTN_MARGIN;
         drawButtonRect(canvas, pauseX, pauseY, PAUSE_BTN_SIZE, PAUSE_BTN_SIZE, userPaused);
-        fillPaint.setColor(COLOR_HUD_TEXT);
+        fillPaint.setColor(Palette.HUD_TEXT);
         canvas.drawRect(pauseX + 6f, pauseY + 5f, pauseX + 8f, pauseY + 15f, fillPaint);
         canvas.drawRect(pauseX + 12f, pauseY + 5f, pauseX + 14f, pauseY + 15f, fillPaint);
+
+        // Mute button: a small speaker, crossed out while muted.
+        float muteX = muteButtonX();
+        drawButtonRect(canvas, muteX, pauseY, PAUSE_BTN_SIZE, PAUSE_BTN_SIZE, audio.isMuted());
+        fillPaint.setColor(Palette.HUD_TEXT);
+        canvas.drawRect(muteX + 5f, pauseY + 8f, muteX + 8f, pauseY + 13f, fillPaint);
+        canvas.drawRect(muteX + 8f, pauseY + 6f, muteX + 11f, pauseY + 15f, fillPaint);
+        if (audio.isMuted()) {
+            fillPaint.setColor(Palette.RED);
+            canvas.drawRect(muteX + 4f, pauseY + 6f, muteX + 16f, pauseY + 8f, fillPaint);
+            canvas.drawRect(muteX + 6f, pauseY + 10f, muteX + 14f, pauseY + 12f, fillPaint);
+            canvas.drawRect(muteX + 4f, pauseY + 14f, muteX + 16f, pauseY + 16f, fillPaint);
+        } else {
+            canvas.drawRect(muteX + 13f, pauseY + 8f, muteX + 15f, pauseY + 13f, fillPaint);
+        }
 
         textPaint.setTextAlign(Paint.Align.LEFT);
     }
 
     private void drawButtonRect(Canvas canvas, float x, float y, float w, float h, boolean active) {
-        buttonPaint.setColor(active ? COLOR_BUTTON_ACTIVE : COLOR_BUTTON);
+        buttonPaint.setColor(active ? Palette.BUTTON_ACTIVE : Palette.BUTTON);
         canvas.drawRoundRect(new RectF(x, y, x + w, y + h), 6f, 6f, buttonPaint);
         canvas.drawRoundRect(new RectF(x, y, x + w, y + h), 6f, 6f, buttonBorderPaint);
     }
@@ -1084,7 +1040,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         canvas.drawRect(0f, 0f, VIEW_WIDTH, VIEW_HEIGHT, overlayPaint);
         textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setColor(COLOR_HUD_TEXT);
+        textPaint.setColor(Palette.HUD_TEXT);
 
         switch (gameState) {
             case STATE_MENU:
