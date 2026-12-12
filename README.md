@@ -37,7 +37,8 @@ finished game rather than a programming exercise.
 | Gradle configuration resolves | ✅ Passing |
 | `./gradlew assembleDebug` | ✅ **BUILD SUCCESSFUL** — produces `app/build/outputs/apk/debug/app-debug.apk` (~41 KB) |
 | Java compilation | ✅ No errors, no warnings |
-| Headless logic test suite | ✅ **47 of 50 checks pass** (see [Testing](#testing)) |
+| Headless test suites | ✅ **48/50 logic, 18/18 progression, 9/9 particle, 9/9 audio checks pass** (see [Testing](#testing)) |
+| Release build | ✅ `assembleRelease` succeeds; Android Lint reports **no issues** |
 | Device-tested: original gameplay | ✅ Verified on a Samsung Galaxy Note 20 Ultra (Android 13) — see below |
 | Device-tested: art, audio and levels | ⚠️ **Build-verified and logic-tested, but not device-tested** — the test device was disconnected from USB for this stage of work |
 
@@ -83,6 +84,8 @@ device became unavailable, so they are backed by the compiler and the logic suit
 | Parallax scenery | Drifting clouds at quarter camera speed and layered hills at half speed, over a three-band sky gradient |
 | Resolution independence | Fixed 320×240 logical viewport letterboxed to any physical screen |
 | Frame-rate independence | Fixed 1/60 s simulation timestep, so 60 Hz and 120 Hz displays play identically |
+| Action feedback | Pooled particles for coin pickups, stomps, block hits, damage, landings and the flag, plus camera shake on impacts |
+| Controls and credits panel | Dedicated screen for the control scheme and credits, reachable from the title and the pause menu |
 | Generated launcher icon | Adaptive vector icon plus a legacy fallback; no binary assets anywhere in the repo |
 
 #### Audio
@@ -206,6 +209,7 @@ SuperMario/
 | [`GameArt`](app/src/main/java/com/bradon/supermario/GameArt.java) | Every sprite and tile, authored as `{x, y, w, h, colour}` rectangle runs. |
 | [`Sprites`](app/src/main/java/com/bradon/supermario/Sprites.java) | Draws rectangle-run sprites, only changing paint colour when it changes, with mirroring and horizontal squash for the coin spin. |
 | [`Palette`](app/src/main/java/com/bradon/supermario/Palette.java) | The single source of colour for the whole game. |
+| [`ParticlePool`](app/src/main/java/com/bradon/supermario/ParticlePool.java) | A fixed pool of 96 reusable particles with one recipe per effect, so bursts never allocate during play and are bounded under load. |
 | [`Audio`](app/src/main/java/com/bradon/supermario/Audio.java) | Synthesises all effects and the music loop from oscillators, and owns playback. |
 
 ### Coordinate spaces
@@ -255,11 +259,24 @@ the app module.
 | Enemies | Turns instead of entering a wall, actually moves, stomping squashes without costing a life, stomp awards score, side contact costs a life |
 | Input | Holding both directions cancels out, pit fall costs a life, respawns at the level start |
 
-**47 of 50 checks pass.** The three red checks are all in the harness's own *autopilot*, which is too
-simple to reliably clear a "pipe then raised platform" sequence — it is a limitation of the test
-robot, not of the game. The geometry those checks exercise is verified independently: a probe
-confirms a pipe is clearable from any trigger point 16–72 px before it, and the gap-width check
-proves every gap is narrower than the tapped jump reach.
+| Suite | Result |
+| --- | --- |
+| Game logic | **48 of 50 pass** |
+| Run progression | **18 of 18 pass** |
+| Particles | **9 of 9 pass** |
+| Audio synthesis | **9 of 9 pass** |
+
+The progression suite drives `GameProgress` through the whole run — clear stage 1, advance, clear
+stages 2 and 3, win — and asserts the failure modes too: a stage cannot be cleared twice, a double
+flag claim cannot skip a stage, victory cannot fire twice, and a restart wipes the run. Extracting
+these rules from the view is what makes the victory path verifiable without a device.
+
+The two logic failures are the harness's own *autopilot* on levels 2 and 3. The same autopilot
+completes level 1 end to end, touching the flag at frame 378, which proves the model works — its
+fixed 24-frame jump cooldown is simply too crude for the tighter enemy and platform sequences later
+on. The geometry those checks exercise is verified independently: a probe confirms a pipe clears from
+any trigger 16–72 px before it, and the gap-width check proves every gap is narrower than the tapped
+jump reach.
 
 ### Device testing
 
@@ -368,12 +385,19 @@ grants an extra life. Clearing all three stages wins the run; running out of liv
 # output: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Release build (unsigned unless you configure signing):
+Release build (unsigned until you configure signing):
 
 ```bash
 ./gradlew assembleRelease
 # output: app/build/outputs/apk/release/app-release-unsigned.apk
 ```
+
+The release build runs Android Lint as part of `lintVitalRelease`; it currently reports **no
+issues**. Note the release APK is unsigned — you must supply a keystore before it can be installed
+or published.
+
+> If a build ever fails with *"Could not lock execution history cache ... already been locked by
+> this process"*, a Gradle daemon is holding a stale lock. Run `./gradlew --stop` and retry.
 
 Install a built APK directly:
 

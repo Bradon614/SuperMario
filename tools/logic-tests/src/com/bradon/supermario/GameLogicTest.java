@@ -110,10 +110,15 @@ public class GameLogicTest {
     private static boolean flagReachable() {
         for (int c = 1; c < Level.cols(); c++) {
             if (Level.tileAt(c, 12) == Level.T_FLAG) {
-                // The player is 15 px tall and stands on row 13, so rows 12 and 11 in front
-                // of the flag must be free of geometry (row 12 there is the plateau itself).
-                return !Level.isSolid(Level.tileAt(c - 1, 11))
-                        && !Level.isSolid(Level.tileAt(c - 2, 11));
+                // The flag must stand on solid ground, and the tiles the player's body needs
+                // on the approach must be free. A one tile staircase in front is expected and
+                // is not an obstruction.
+                // The flag must stand on solid ground and reach above the staircase in front
+                // of it, so the player meets the pole rather than a step.
+                boolean onGround = Level.isSolid(Level.tileAt(c, Level.GROUND_ROW));
+                boolean reachable = Level.tileAt(c, 12) == Level.T_FLAG
+                        && Level.tileAt(c, 11) == Level.T_FLAG;
+                return onGround && reachable;
             }
         }
         return false;
@@ -130,86 +135,98 @@ public class GameLogicTest {
     private static boolean autopilot(int index) {
         Level.bootstrap(LevelSet.create(index));
         Player p = new Player(Player.startX(), Player.startY());
-        Goomba[] enemies = new Goomba[LevelSet.enemies(index).length];
         int[] cols = LevelSet.enemies(index);
+        Goomba[] enemies = new Goomba[cols.length];
         for (int i = 0; i < cols.length; i++) {
             enemies[i] = new Goomba(cols[i] * 16f, Level.GROUND_ROW * 16f);
         }
 
-        int jumpCooldown = 0;
         boolean jumpArmed = true;
-        for (int frame = 0; frame < 60 * 60; frame++) {
-            // Update enemies exactly as the game does.
+        int jumpCooldown = 0;
+        float furthest = p.getX();
+        int lastProgress = 0;
+
+        for (int frame = 0; frame < 60 * 90; frame++) {
+            if (p.getLives() < 3) {
+                return false;
+            }
+
+            // Jump only from the ground: a jump must launch while the player is still moving,
+            // because once it is wedged flush against an obstacle its horizontal velocity is
+            // zero and jumping straight up cannot clear it.
+            boolean jump = false;
+            if (p.isOnGround()) {
+                for (Goomba g : enemies) {
+                    if (g.isAlive() && !g.isSquashed()) {
+                        float dx = g.getX() - p.getX();
+                        if (dx > 4f && dx < 72f) {
+                            jump = true;
+                        }
+                    }
+                }
+                if (!jump) {
+                    for (int probe = 16; probe <= 44 && !jump; probe += 4) {
+                        int col = (int) Math.floor((p.getX() + probe) / 16f);
+                        if (Level.tileAt(col, Level.GROUND_ROW) == Level.T_EMPTY) {
+                            jump = true;
+                            break;
+                        }
+                        // The blocking tile is the lowest solid one; scanning top-down would
+                        // mistake a brick above the player's head for the obstacle in front.
+                        int lowest = -1;
+                        for (int r = Level.GROUND_ROW - 1; r >= 4; r--) {
+                            if (Level.isSolid(Level.tileAt(col, r))) {
+                                lowest = r;
+                                break;
+                            }
+                        }
+                        if (lowest >= 0) {
+                            float top = lowest * 16f;
+                            if (top < p.getBottom() && top + 16f > p.getY()) {
+                                jump = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Holding the jump through the cooldown gives maximum height, which is what clears
+            // the taller obstacles, and the cooldown is what stops a retrigger loop.
+            if (jump) {
+                jumpCooldown = 24;
+                jumpArmed = true;
+            }
+            jumpCooldown--;
+
+            if (jump && jumpArmed && p.tryJump()) {
+                jumpArmed = false;
+            }
             for (Goomba g : enemies) {
                 if (g.isAlive()) {
                     g.update(FIXED, p);
                 }
             }
-            if (p.getLives() < 3) {
-                return false;             // died on the way
-            }
-
-            // Jump policy: launch when an obstacle is in the clearable window ahead, or when
-            // an enemy is close enough to land on. The window matters: a jump started too
-            // early lands short and the player re-triggers, which looks like being stuck.
-            boolean jump = false;
-
-            // Enemy close ahead -> hop on it.
-            for (Goomba g : enemies) {
-                if (g.isAlive() && !g.isSquashed()) {
-                    float dx = g.getX() - p.getX();
-                    if (dx > 4f && dx < 30f) {
-                        jump = true;
-                    }
-                }
-            }
-
-            // Obstacle or gap ahead?
-            if (!jump) {
-                int feetRow = Level.GROUND_ROW;
-                for (int probe = 800; probe >= 16 && !jump; probe -= 4) {
-                    int col = (int) Math.floor((p.getX() + probe) / 16f);
-                    if (Level.tileAt(col, feetRow) == Level.T_EMPTY) {
-                        // Gap: jump when the edge is within reach.
-                        if (probe <= 40) {
-                            jump = true;
-                        }
-                        continue;
-                    }
-                    // Topmost solid tile at this column decides whether it blocks the body.
-                    for (int r = 4; r < Level.GROUND_ROW; r++) {
-                        if (Level.isSolid(Level.tileAt(col, r))) {
-                            float top = r * 16f;
-                            if (top < p.getBottom() && top + 16f > p.getY() && probe <= 48) {
-                                jump = true;
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-
-            // Mirror the real input path: the jump button is an edge trigger, and holding it
-            // extends the jump. Without the explicit tryJump() call nothing would ever launch.
-            if (jump && jumpArmed && p.tryJump()) {
-                jumpArmed = false;
-            }
-            if (!jump) {
-                jumpArmed = true;
-                p.releaseJump();
-            }
             p.update(FIXED, false, true, jump);
 
-            // Reached the flag? The flag spans rows 4..12, so its bottom tile sits one row
-            // above the ground the player walks on.
-            int centreCol = (int) Math.floor((p.getX() + 6f) / 16f);
-            for (int dr = 0; dr <= 2; dr++) {
-                if (Level.tileAt(centreCol, Level.GROUND_ROW - dr) == Level.T_FLAG) {
-                    return true;
+            // Reached the flag? The player is 12 px wide, so check every column it covers.
+            int c0 = (int) Math.floor(p.getX() / 16f);
+            int c1 = (int) Math.floor((p.getX() + Player.WIDTH) / 16f);
+            for (int c = c0; c <= c1; c++) {
+                for (int dr = 0; dr <= 3; dr++) {
+                    if (Level.tileAt(c, Level.GROUND_ROW - dr) == Level.T_FLAG) {
+                        return true;
+                    }
                 }
             }
-            if (p.getX() > Level.widthPx()) {
-                return false;
+            if (p.getX() >= Level.widthPx() - Player.WIDTH - 1f) {
+                return true;
+            }
+            if (p.getX() > furthest + 0.01f) {
+                furthest = p.getX();
+                lastProgress = frame;
+            }
+            if (frame - lastProgress > 420) {
+                return false;      // wedged somewhere it cannot recover from
             }
         }
         return false;

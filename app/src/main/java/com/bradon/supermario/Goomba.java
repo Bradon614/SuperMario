@@ -82,8 +82,15 @@ final class Goomba {
         }
     }
 
-    /** How far the player's feet may be below an enemy's head and still count as a stomp. */
-    private static final float STOMP_TOLERANCE = 9f;
+    /**
+     * How far the player's feet may be below an enemy's head and still count as a stomp.
+     *
+     * <p>This is deliberately forgiving. At 60 Hz a falling player moves up to 11 px per step,
+     * so a landing that is visually a clean stomp routinely ends with the feet a good way into
+     * the enemy. A tight window turns those into side hits, which reads as the game cheating
+     * the player. Roughly two thirds of the enemy's height still counts as landing on it.</p>
+     */
+    private static final float STOMP_TOLERANCE = 12f;
 
     /** @return true exactly once after this enemy has been stomped, for one-shot reactions */
     boolean consumeStomped() {
