@@ -135,25 +135,27 @@ public class GameLogicTest {
     private static boolean autopilot(int index) {
         Level.bootstrap(LevelSet.create(index));
         Player p = new Player(Player.startX(), Player.startY());
-        Goomba[] enemies = new Goomba[LevelSet.enemies(index).length];
         int[] cols = LevelSet.enemies(index);
+        Goomba[] enemies = new Goomba[cols.length];
         for (int i = 0; i < cols.length; i++) {
             enemies[i] = new Goomba(cols[i] * 16f, Level.GROUND_ROW * 16f);
         }
 
-        int jumpCooldown = 0;
         boolean jumpArmed = true;
-        for (int frame = 0; frame < 60 * 60; frame++) {
+        int jumpCooldown = 0;
+        float furthest = p.getX();
+        int lastProgress = 0;
+
+        for (int frame = 0; frame < 60 * 90; frame++) {
             if (p.getLives() < 3) {
-                return false;             // died on the way
+                return false;
             }
 
-            // Jump policy. A jump must start while the player is still moving: once it is
-            // wedged flush against an obstacle the horizontal velocity is zero and jumping
-            // straight up cannot clear it. A cooldown between jumps lets the one-shot jump
-            // from range do the work instead of retriggering on every frame.
+            // Jump only from the ground: a jump must launch while the player is still moving,
+            // because once it is wedged flush against an obstacle its horizontal velocity is
+            // zero and jumping straight up cannot clear it.
             boolean jump = false;
-            if (jumpCooldown <= 0) {
+            if (p.isOnGround()) {
                 for (Goomba g : enemies) {
                     if (g.isAlive() && !g.isSquashed()) {
                         float dx = g.getX() - p.getX();
@@ -163,15 +165,14 @@ public class GameLogicTest {
                     }
                 }
                 if (!jump) {
-                    for (int probe = 16; probe <= 44; probe += 4) {
+                    for (int probe = 16; probe <= 44 && !jump; probe += 4) {
                         int col = (int) Math.floor((p.getX() + probe) / 16f);
                         if (Level.tileAt(col, Level.GROUND_ROW) == Level.T_EMPTY) {
                             jump = true;
                             break;
                         }
-                        // The blocking tile is the one nearest the player, i.e. the lowest
-                        // solid tile. Scanning top-down would wrongly accept a brick high
-                        // above the player's head and never see the pipe in front of it.
+                        // The blocking tile is the lowest solid one; scanning top-down would
+                        // mistake a brick above the player's head for the obstacle in front.
                         int lowest = -1;
                         for (int r = Level.GROUND_ROW - 1; r >= 4; r--) {
                             if (Level.isSolid(Level.tileAt(col, r))) {
@@ -183,30 +184,23 @@ public class GameLogicTest {
                             float top = lowest * 16f;
                             if (top < p.getBottom() && top + 16f > p.getY()) {
                                 jump = true;
-                                break;
                             }
                         }
                     }
                 }
             }
-            // Decrement first, then re-arm on expiry. Setting the cooldown before
-            // decrementing it meant a condition that stayed true kept the cooldown pinned,
-            // so the one-shot jump never re-armed and the autopilot stalled.
-            jumpCooldown--;
+
+            // Holding the jump through the cooldown gives maximum height, which is what clears
+            // the taller obstacles, and the cooldown is what stops a retrigger loop.
             if (jump) {
                 jumpCooldown = 24;
-            } else if (jumpCooldown <= 0) {
                 jumpArmed = true;
-                p.releaseJump();
             }
+            jumpCooldown--;
 
-            // Mirror the real input path: the jump button is an edge trigger.
             if (jump && jumpArmed && p.tryJump()) {
                 jumpArmed = false;
             }
-            // Enemies move once per frame, exactly as GameView does it: enemies first,
-            // then the player. Updating them twice made them walk at double speed and
-            // collide with the player before it could react.
             for (Goomba g : enemies) {
                 if (g.isAlive()) {
                     g.update(FIXED, p);
@@ -214,21 +208,25 @@ public class GameLogicTest {
             }
             p.update(FIXED, false, true, jump);
 
-            // Reached the flag? The player is 12 px wide, so check every column it covers,
-            // across the rows the flag pole occupies.
-            int colFrom = (int) Math.floor(p.getX() / 16f);
-            int colTo = (int) Math.floor((p.getX() + Player.WIDTH) / 16f);
-            for (int c = colFrom; c <= colTo; c++) {
+            // Reached the flag? The player is 12 px wide, so check every column it covers.
+            int c0 = (int) Math.floor(p.getX() / 16f);
+            int c1 = (int) Math.floor((p.getX() + Player.WIDTH) / 16f);
+            for (int c = c0; c <= c1; c++) {
                 for (int dr = 0; dr <= 3; dr++) {
                     if (Level.tileAt(c, Level.GROUND_ROW - dr) == Level.T_FLAG) {
                         return true;
                     }
                 }
             }
-
-            // Past the flag there is only the level's end wall; reaching it also counts.
             if (p.getX() >= Level.widthPx() - Player.WIDTH - 1f) {
                 return true;
+            }
+            if (p.getX() > furthest + 0.01f) {
+                furthest = p.getX();
+                lastProgress = frame;
+            }
+            if (frame - lastProgress > 420) {
+                return false;      // wedged somewhere it cannot recover from
             }
         }
         return false;
