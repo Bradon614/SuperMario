@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SuperMario</string>
+    <string name="game_over">GAME OVER</string>
+    <string name="game_over_hint">Tap to play again</string>
+    <string name="level_clear">LEVEL CLEAR!</string>
+    <string name="walk_hint">Touch the left or right side of the screen to walk.</string>
+</resources>

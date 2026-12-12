@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Legacy launcher icon used on API levels below 26, where adaptive icons are not
+  available. It mirrors the adaptive icon: a blue field with the pixel-art cap and face.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="#1565C0"
+        android:pathData="M0,0 h108 v108 h-108 z" />
+
+    <path
+        android:fillColor="#E42E26"
+        android:pathData="M20,32 h68 v14 h-68 z" />
+    <path
+        android:fillColor="#E42E26"
+        android:pathData="M16,44 h76 v10 h-76 z" />
+
+    <path
+        android:fillColor="#FFCD9A"
+        android:pathData="M20,52 h68 v34 h-68 z" />
+
+    <path
+        android:fillColor="#5A3A22"
+        android:pathData="M22,74 h64 v10 h-64 z" />
+
+    <path
+        android:fillColor="#1E1E28"
+        android:pathData="M44,58 h8 v10 h-8 z" />
+    <path
+        android:fillColor="#1E1E28"
+        android:pathData="M58,58 h8 v10 h-8 z" />
+</vector>
