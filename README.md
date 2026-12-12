@@ -28,6 +28,20 @@ Android framework code, which keeps the project small, transparent and easy to l
 The project is intentionally structured as a readable reference for how a real-time game loop,
 tile-based collision, a scrolling camera and touch controls are assembled on Android.
 
+### Build status
+
+| Check | Status |
+| --- | --- |
+| Gradle configuration resolves | ✅ Passing |
+| `./gradlew assembleDebug` | ✅ **BUILD SUCCESSFUL** — produces `app/build/outputs/apk/debug/app-debug.apk` (~28 KB) |
+| Java compilation | ✅ No errors, no warnings |
+| Artifact verified | ✅ `aapt2 dump badging` reports package `com.bradon.supermario`, compileSdk 36, minSdk 24, launchable `MainActivity` |
+| Verified by fresh clone | ✅ A clean `git clone` of this repository builds with no `local.properties` when `ANDROID_HOME` is set |
+| Run on a device/emulator | ⚠️ **Not yet verified** — no emulator or device was available in the environment used to prepare this project |
+
+The build is known-good; the *runtime behaviour on real hardware has not been validated yet*. The
+gameplay code has not been exercised on a device, so treat the first run as a smoke test.
+
 ---
 
 ## Features
@@ -368,6 +382,52 @@ Then replace the corresponding placeholder row above with:
 - **Unit tests** — pure-JVM tests for the collision, camera and scoring logic (the physics code has
   no Android framework dependency and is therefore easy to test).
 - **CI** — a GitHub Actions workflow running `./gradlew assembleDebug` and `lint` on every push.
+
+---
+
+## GitHub repository topics
+
+The following topics are **recommended** for this repository. They are documented here only —
+they have **not** been applied to the GitHub repository through the API, so you will need to add
+them yourself.
+
+| # | Topic | Why |
+| --- | --- | --- |
+| 1 | `android` | Platform |
+| 2 | `java` | Primary language |
+| 3 | `android-game` | Subject area |
+| 4 | `2d-platformer` | Genre |
+| 5 | `super-mario-inspired` | Inspiration |
+| 6 | `android-development` | Development focus |
+| 7 | `canvas` | Rendering technology |
+| 8 | `surfaceview` | Rendering technology |
+| 9 | `pixel-art` | Visual style |
+| 10 | `mobile-game` | Distribution target |
+
+### How to apply them
+
+**Through the GitHub website:** open the repository, click the ⚙️ gear icon next to **About**,
+and add the topics listed above in the *Topics* field.
+
+**Through the `gh` CLI:**
+
+```bash
+gh repo edit Bradon614/SuperMario \
+  --add-topic android --add-topic java --add-topic android-game \
+  --add-topic 2d-platformer --add-topic super-mario-inspired \
+  --add-topic android-development --add-topic canvas --add-topic surfaceview \
+  --add-topic pixel-art --add-topic mobile-game
+```
+
+**Through the REST API** (requires a token with `repo` scope):
+
+```bash
+curl -X PUT \
+  -H "Authorization: Bearer $GITHUB_TOKEN" \
+  -H "Accept: application/vnd.github+json" \
+  https://api.github.com/repos/Bradon614/SuperMario/topics \
+  -d '{"names":["android","java","android-game","2d-platformer","super-mario-inspired","android-development","canvas","surfaceview","pixel-art","mobile-game"]}'
+```
 
 ---
 
