@@ -32,6 +32,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     static final int STATE_LEVEL_CLEAR = 3;
     static final int STATE_PAUSED = 4;
     static final int STATE_VICTORY = 5;
+    static final int STATE_CREDITS = 6;
 
     /** Highest score seen on this device, persisted across launches. */
     private static final String PREFS_NAME = "supermario";
@@ -70,6 +71,11 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private final Matrix canvasMatrix = new Matrix();
     private final RectF hudPanelRect = new RectF();
     private final RectF uiRect = new RectF();
+    private final ParticlePool particles = new ParticlePool();
+    /** Remaining camera shake time and magnitude, in logical pixels. */
+    private float shakeTimer;
+    private float shakeMagnitude;
+    private float shakeOffsetX;
 
     private int gameState = STATE_MENU;
     /** True while the activity is not visible; freezes the loop without showing a menu. */
@@ -211,6 +217,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         levelIndex = ((index % LevelSet.COUNT) + LevelSet.COUNT) % LevelSet.COUNT;
         Level.bootstrap(LevelSet.create(levelIndex));
         buildEntities();
+        particles.clear();
         camera.reset();
     }
 
@@ -364,6 +371,10 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             togglePause();
             return true;
         }
+        if (gameState == STATE_CREDITS) {
+            gameState = STATE_MENU;
+            return true;
+        }
         if (gameState == STATE_LEVEL_CLEAR) {
             return true; // Swallow stray presses during the clear animation.
         }
@@ -464,7 +475,18 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         int zone = zoneFor(x, y);
 
         if (gameState == STATE_MENU) {
-            startNewGame();
+            // The lower band of the title screen opens the controls / credits panel.
+            if (toLogicalY(y) > VIEW_HEIGHT * 0.72f) {
+                gameState = STATE_CREDITS;
+                stateTimer = 0f;
+            } else {
+                startNewGame();
+            }
+            return;
+        }
+        if (gameState == STATE_CREDITS) {
+            gameState = STATE_MENU;
+            stateTimer = 0f;
             return;
         }
         if (gameState == STATE_GAME_OVER || gameState == STATE_VICTORY) {
@@ -484,7 +506,12 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             return;
         }
         if (gameState == STATE_PAUSED) {
-            return; // Taps on the overlay are ignored; the pause button resumes the game.
+            // Lower half of the pause overlay opens the controls / credits panel.
+            if (toLogicalY(y) > VIEW_HEIGHT * 0.62f) {
+                gameState = STATE_CREDITS;
+                stateTimer = 0f;
+            }
+            return;
         }
         if (gameState != STATE_PLAYING) {
             return;
@@ -571,6 +598,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case STATE_GAME_OVER:
             case STATE_VICTORY:
             case STATE_PAUSED:
+            case STATE_CREDITS:
                 stateTimer += deltaSeconds;
                 return;
             case STATE_LEVEL_CLEAR:
@@ -606,7 +634,12 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             player.releaseJump();
         }
 
+        boolean wasAirborne = !player.isOnGround();
+        float fallSpeed = player.getVelocityY();
         player.update(deltaSeconds, inputLeft, inputRight, inputJump);
+        if (wasAirborne && player.isOnGround() && fallSpeed > 4f) {
+            particles.landDust(player.getCenterX(), player.getBottom());
+        }
 
         // The player respawns at the start of the stage on death, so the camera must snap
         // back with them instead of being left behind.
@@ -669,6 +702,8 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             if (Level.tileAt(col, row) == Level.T_QUESTION) {
                 Level.setTile(col, row, Level.T_USED);
                 player.collectCoin();
+                particles.blockBurst(col * Level.TILE_SIZE + 8f, row * Level.TILE_SIZE + 14f);
+                addShake(0.14f, 1.2f);
                 audio.play(Audio.BUMP);
                 floatingTexts.add(new FloatingText(
                         "+200", col * Level.TILE_SIZE + 2f, row * Level.TILE_SIZE - 6f));
@@ -682,9 +717,13 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             Goomba goomba = iterator.next();
             goomba.update(deltaSeconds, player);
             if (goomba.consumeStomped()) {
+                particles.stompBurst(goomba.getX() + 7f, goomba.getY() + 12f);
+                addShake(0.12f, 1.6f);
                 audio.play(Audio.STOMP);
             }
             if (player.consumeHurt()) {
+                particles.hurtBurst(player.getCenterX(), player.getY() + 6f);
+                addShake(0.30f, 3.0f);
                 audio.play(Audio.HURT);
             }
             if (goomba.isAlive() && goomba.getX() < camera.getX() - 64f) {
@@ -718,6 +757,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             coin.update(deltaSeconds, player);
             if (coin.isCollected()) {
                 floatingTexts.add(new FloatingText("+200", coin.getX() - 4f, coin.getY() - 4f));
+                particles.coinBurst(coin.getX() + 6f, coin.getY() + 6f);
                 audio.play(Audio.COIN);
                 iterator.remove();
             }
@@ -741,6 +781,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     gameState = STATE_LEVEL_CLEAR;
                     stateTimer = 0f;
                     player.addScore(1000 + timeLeft * 10);
+                    particles.victoryBurst(player.getCenterX(), player.getY() + 4f);
                     audio.stopMusic();
                     audio.play(Audio.LEVEL_CLEAR);
                     return;
@@ -758,6 +799,42 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 iterator.remove();
             }
         }
+    }
+
+    // ------------------------------------------------------------- feedback --
+
+    /** Requests a short camera shake; the strongest request wins. */
+    private void addShake(float seconds, float magnitude) {
+        if (magnitude >= shakeMagnitude || shakeTimer <= 0f) {
+            shakeMagnitude = magnitude;
+        }
+        shakeTimer = Math.max(shakeTimer, seconds);
+    }
+
+    private void updateShake(float deltaSeconds) {
+        if (shakeTimer <= 0f) {
+            shakeTimer = 0f;
+            shakeMagnitude = 0f;
+            shakeOffsetX = 0f;
+            return;
+        }
+        shakeTimer -= deltaSeconds;
+        // Alternating offset so the shake reads as a jolt rather than a drift.
+        shakeOffsetX = (shakeTimer > 0f && ((int) (shakeTimer * 60f) % 2 == 0))
+                ? shakeMagnitude : -shakeMagnitude;
+        if (shakeTimer <= 0f) {
+            shakeOffsetX = 0f;
+        }
+    }
+
+    /** Shifts the world left/right for the shake, without moving the HUD. */
+    private void beginShakenWorld(Canvas canvas) {
+        canvas.save();
+        canvas.translate(shakeOffsetX, 0f);
+    }
+
+    private void endShakenWorld(Canvas canvas) {
+        canvas.restore();
     }
 
     // ------------------------------------------------------------------- draw --
@@ -778,12 +855,15 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         canvas.save();
         canvas.setMatrix(canvasMatrix);
 
+        beginShakenWorld(canvas);
         drawSky(canvas);
         drawTiles(canvas);
         drawCoins(canvas);
+        particles.draw(canvas, fillPaint, camera.getX());
         drawEnemies(canvas);
         drawPlayer(canvas);
         drawFloatingTexts(canvas);
+        endShakenWorld(canvas);
         drawHud(canvas);
         drawControls(canvas);
         drawStateOverlay(canvas);
@@ -1044,24 +1124,21 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         switch (gameState) {
             case STATE_MENU:
-                overlayTitle(canvas, "SUPER MARIO", 80f, 26f);
-
-                textPaint.setTextSize(11f);
-                canvas.drawText("A Canvas + SurfaceView platformer", VIEW_WIDTH / 2f, 102f, textPaint);
-                canvas.drawText("Tap anywhere to start", VIEW_WIDTH / 2f, 128f, textPaint);
-
-                textPaint.setTextSize(9f);
-                canvas.drawText("Left side: < > to walk    Right side: JUMP", VIEW_WIDTH / 2f, 152f, textPaint);
-                canvas.drawText("Stomp enemies, grab coins, reach the flag", VIEW_WIDTH / 2f, 168f, textPaint);
-                if (bestScore > 0) {
-                    canvas.drawText("Best score " + bestScore, VIEW_WIDTH / 2f, 190f, textPaint);
-                }
+                drawTitleScreen(canvas);
+                break;
+            case STATE_CREDITS:
+                drawCreditsPanel(canvas);
                 break;
             case STATE_PAUSED:
-                overlayTitle(canvas, "PAUSED", 104f, 24f);
-                textPaint.setTextSize(11f);
-                canvas.drawText("Tap the pause button to resume", VIEW_WIDTH / 2f, 130f, textPaint);
-                canvas.drawText("Hold BACK to leave the game", VIEW_WIDTH / 2f, 146f, textPaint);
+                overlayTitle(canvas, "PAUSED", 96f, 24f);
+                textPaint.setTextSize(10f);
+                canvas.drawText("Stage " + LevelSet.NAMES[levelIndex]
+                        + "   Score " + player.getScore(), VIEW_WIDTH / 2f, 116f, textPaint);
+                canvas.drawText("Lives " + Math.max(0, player.getLives())
+                        + "   Coins " + player.getCoins(), VIEW_WIDTH / 2f, 130f, textPaint);
+                textPaint.setTextSize(9f);
+                canvas.drawText("Pause button or BACK to resume", VIEW_WIDTH / 2f, 152f, textPaint);
+                canvas.drawText("Tap lower half for controls and credits", VIEW_WIDTH / 2f, 166f, textPaint);
                 break;
             case STATE_GAME_OVER:
                 overlayTitle(canvas, "GAME OVER", 100f, 24f);
@@ -1101,6 +1178,98 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
 
         textPaint.setTextAlign(Paint.Align.LEFT);
+    }
+
+    /** The title screen: logo, tagline, call to action, best score and the credits affordance. */
+    private void drawTitleScreen(Canvas canvas) {
+        float cx = VIEW_WIDTH / 2f;
+        float bob = (float) Math.sin(stateTimer * 2.2f) * 1.5f;
+
+        // A soft band behind the logo so the text reads over the parallax sky.
+        uiRect.set(0f, 44f, VIEW_WIDTH, 116f);
+        GameArt.drawPanel(canvas, fillPaint, uiRect, 0x59000000, 0x33FFFFFF);
+
+        overlayTitle(canvas, "SUPER MARIO", 86f + bob, 30f);
+
+        textPaint.setTextSize(10f);
+        canvas.drawText("A Canvas + SurfaceView platformer", cx, 108f, textPaint);
+
+        // Selection prompt with a small animated marker.
+        textPaint.setTextSize(12f);
+        canvas.drawText("TAP  TO  START", cx, 140f, textPaint);
+        float arrowY = 155f + bob;
+        fillPaint.setColor(Palette.HUD_ACCENT);
+        canvas.drawRect(cx - 3f, arrowY, cx + 3f, arrowY + 4f, fillPaint);
+
+        textPaint.setTextSize(9f);
+        if (bestScore > 0) {
+            textPaint.setColor(Palette.HUD_ACCENT);
+            canvas.drawText("BEST SCORE  " + bestScore, cx, 176f, textPaint);
+            textPaint.setColor(Palette.HUD_TEXT);
+        } else {
+            canvas.drawText("Three stages   Stomp   Collect   Reach the flag", cx, 176f, textPaint);
+        }
+
+        // The lower band opens the controls and credits panel.
+        uiRect.set(70f, VIEW_HEIGHT * 0.74f, VIEW_WIDTH - 70f, VIEW_HEIGHT * 0.74f + 18f);
+        GameArt.drawPanel(canvas, fillPaint, uiRect, 0x3AFFFFFF, 0x66FFFFFF);
+        textPaint.setTextSize(9f);
+        canvas.drawText("CONTROLS & CREDITS", cx, VIEW_HEIGHT * 0.74f + 12f, textPaint);
+    }
+
+    /** The controls and credits panel, reachable from the title and the pause menu. */
+    private void drawCreditsPanel(Canvas canvas) {
+        float cx = VIEW_WIDTH / 2f;
+
+        // Card that holds the information.
+        uiRect.set(24f, 18f, VIEW_WIDTH - 24f, VIEW_HEIGHT - 26f);
+        GameArt.drawPanel(canvas, fillPaint, uiRect, 0xE6101830, 0x88FFFFFF);
+
+        textPaint.setTextSize(16f);
+        shadowPaint.setTextSize(16f);
+        canvas.drawText("CONTROLS", cx, 40f, textPaint);
+
+        textPaint.setTextSize(9f);
+        // Control rows as label / description pairs.
+        String[][] rows = {
+                {"<  >", "walk left and right"},
+                {"JUMP", "tap for a hop, hold for height"},
+                {"II", "pause or resume"},
+                {"speaker", "mute or unmute the audio"},
+                {"BACK", "pause, then leave the game"},
+        };
+        float y = 58f;
+        for (String[] row : rows) {
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            canvas.drawText(row[0], 40f, y, textPaint);
+            textPaint.setTextAlign(Paint.Align.RIGHT);
+            canvas.drawText(row[1], VIEW_WIDTH - 40f, y, textPaint);
+            y += 13f;
+        }
+
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTextSize(16f);
+        shadowPaint.setTextSize(16f);
+        canvas.drawText("CREDITS", cx, y + 16f, textPaint);
+
+        textPaint.setTextSize(9f);
+        String[] credits = {
+                "Design, code and pixel art: original work",
+                "Every sprite drawn in code with Canvas",
+                "Music and effects synthesised at runtime",
+                "Inspired by classic 2D platformers",
+                "No Nintendo assets, audio or code used",
+        };
+        float cy = y + 32f;
+        for (String line : credits) {
+            canvas.drawText(line, cx, cy, textPaint);
+            cy += 12f;
+        }
+
+        textPaint.setTextSize(9f);
+        textPaint.setColor(Palette.HUD_ACCENT);
+        canvas.drawText("Tap anywhere to go back", cx, VIEW_HEIGHT - 32f, textPaint);
+        textPaint.setColor(Palette.HUD_TEXT);
     }
 
     /** Draws a large centred banner title with a drop shadow. */
@@ -1160,6 +1329,8 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 // display refresh rate, so 120 Hz panels play at the same speed as 60 Hz ones.
                 stepSimulation(deltaSeconds);
                 updateFloatingTexts(deltaSeconds);
+                particles.update(deltaSeconds);
+                updateShake(deltaSeconds);
 
                 Canvas canvas = null;
                 try {

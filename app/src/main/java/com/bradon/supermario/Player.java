@@ -149,6 +149,7 @@ final class Player {
         // (rather than only zeroing the velocity) is what prevents the player from
         // becoming wedged inside a wall when a large step would overshoot it.
         float nextX = x + velocityX;
+        boolean blockedHorizontally = false;
         if (Level.isSolidAt(nextX, y, nextX + WIDTH, y + HEIGHT)) {
             if (velocityX > 0f) {
                 x = snapLeft(nextX, velocityX, WIDTH) - WIDTH;
@@ -156,6 +157,7 @@ final class Player {
                 x = snapRight(nextX, velocityX);
             }
             velocityX = 0f;
+            blockedHorizontally = true;
         } else {
             x = nextX;
         }
@@ -186,6 +188,27 @@ final class Player {
 
         // Run animation advances with distance travelled.
         runAnimTimer += Math.abs(velocityX) * 2.2f;
+
+        // Corner assist: while rising and pushing into a wall, nudge the player onto a ledge it
+        // has only just clipped. Without this the player wedges on the side of every 1 tile
+        // step, because a blocked horizontal move zeroes the velocity and the jump then goes
+        // straight up. The nudge is capped at a couple of pixels and only applied where the
+        // destination is genuinely clear.
+        if (blockedHorizontally && velocityY < 0f) {
+            int dir = facingRight ? 1 : -1;
+            for (int nudge = 1; nudge <= MAX_CORNER_ASSIST; nudge++) {
+                float candidateX = x + dir * nudge;
+                if (Level.isSolidAt(candidateX, y, candidateX + WIDTH, y + HEIGHT)) {
+                    break;                       // Cannot get any further across: give up.
+                }
+                float liftedY = y - nudge;
+                if (!Level.isSolidAt(candidateX, liftedY, candidateX + WIDTH, liftedY + HEIGHT)) {
+                    x = candidateX;
+                    y = liftedY;
+                    break;
+                }
+            }
+        }
 
         // Pit death.
         if (y > Level.heightPx() + 40f) {
@@ -228,6 +251,8 @@ final class Player {
     private static final float FLOOR_EPSILON = 0.01f;
     /** How far a grounded player may sink before the floor pushes it back out. */
     private static final float GROUND_TOLERANCE = 0.6f;
+    /** Maximum sideways nudge used to help the player onto a ledge it just clipped. */
+    private static final int MAX_CORNER_ASSIST = 2;
 
     /** @return the corrected left edge when moving right into a wall */
     private static float snapLeft(float nextLeft, float dx, float w) {

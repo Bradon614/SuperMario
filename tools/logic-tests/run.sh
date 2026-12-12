@@ -13,9 +13,27 @@ BUILD="$HERE/build"
 
 rm -rf "$BUILD"
 mkdir -p "$BUILD/src/com/bradon/supermario"
+mkdir -p "$BUILD/src/stub/android/graphics"
+
+# Minimal stand-ins so the particle pool's drawing signatures compile off-device.
+cat > "$BUILD/src/stub/android/graphics/Canvas.java" <<'JAVA'
+package android.graphics;
+/** Minimal stand-in so pure-logic classes referencing Canvas compile off-device. */
+public class Canvas {
+    public void drawRect(float l, float t, float r, float b, Paint p) { }
+}
+JAVA
+cat > "$BUILD/src/stub/android/graphics/Paint.java" <<'JAVA'
+package android.graphics;
+public class Paint {
+    public static class Align { }
+    public void setColor(int c) { }
+    public void setAlpha(int a) { }
+}
+JAVA
 
 # Game classes with no Android dependency.
-for f in Player LevelSet Level Camera Goomba; do
+for f in Player LevelSet Level Camera Goomba Particle ParticlePool Palette; do
   sed 's/^final class /public final class /' "$GAME/$f.java" \
       > "$BUILD/src/com/bradon/supermario/$f.java"
 done
@@ -51,6 +69,9 @@ javac -d "$BUILD/out" $(find "$BUILD/src" -name '*.java')
 echo
 echo "--- game logic ---"
 java -cp "$BUILD/out" com.bradon.supermario.GameLogicTest || true
+echo
+echo "--- particles ---"
+java -cp "$BUILD/out" com.bradon.supermario.ParticleTest
 echo
 echo "--- audio synthesis ---"
 java -cp "$BUILD/out" com.bradon.supermario.AudioCheck

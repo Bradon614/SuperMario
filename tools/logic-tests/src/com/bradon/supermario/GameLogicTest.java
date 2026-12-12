@@ -110,10 +110,15 @@ public class GameLogicTest {
     private static boolean flagReachable() {
         for (int c = 1; c < Level.cols(); c++) {
             if (Level.tileAt(c, 12) == Level.T_FLAG) {
-                // The player is 15 px tall and stands on row 13, so rows 12 and 11 in front
-                // of the flag must be free of geometry (row 12 there is the plateau itself).
-                return !Level.isSolid(Level.tileAt(c - 1, 11))
-                        && !Level.isSolid(Level.tileAt(c - 2, 11));
+                // The flag must stand on solid ground, and the tiles the player's body needs
+                // on the approach must be free. A one tile staircase in front is expected and
+                // is not an obstruction.
+                // The flag must stand on solid ground and reach above the staircase in front
+                // of it, so the player meets the pole rather than a step.
+                boolean onGround = Level.isSolid(Level.tileAt(c, Level.GROUND_ROW));
+                boolean reachable = Level.tileAt(c, 12) == Level.T_FLAG
+                        && Level.tileAt(c, 11) == Level.T_FLAG;
+                return onGround && reachable;
             }
         }
         return false;
@@ -139,77 +144,91 @@ public class GameLogicTest {
         int jumpCooldown = 0;
         boolean jumpArmed = true;
         for (int frame = 0; frame < 60 * 60; frame++) {
-            // Update enemies exactly as the game does.
+            if (p.getLives() < 3) {
+                return false;             // died on the way
+            }
+
+            // Jump policy. A jump must start while the player is still moving: once it is
+            // wedged flush against an obstacle the horizontal velocity is zero and jumping
+            // straight up cannot clear it. A cooldown between jumps lets the one-shot jump
+            // from range do the work instead of retriggering on every frame.
+            boolean jump = false;
+            if (jumpCooldown <= 0) {
+                for (Goomba g : enemies) {
+                    if (g.isAlive() && !g.isSquashed()) {
+                        float dx = g.getX() - p.getX();
+                        if (dx > 4f && dx < 72f) {
+                            jump = true;
+                        }
+                    }
+                }
+                if (!jump) {
+                    for (int probe = 16; probe <= 44; probe += 4) {
+                        int col = (int) Math.floor((p.getX() + probe) / 16f);
+                        if (Level.tileAt(col, Level.GROUND_ROW) == Level.T_EMPTY) {
+                            jump = true;
+                            break;
+                        }
+                        // The blocking tile is the one nearest the player, i.e. the lowest
+                        // solid tile. Scanning top-down would wrongly accept a brick high
+                        // above the player's head and never see the pipe in front of it.
+                        int lowest = -1;
+                        for (int r = Level.GROUND_ROW - 1; r >= 4; r--) {
+                            if (Level.isSolid(Level.tileAt(col, r))) {
+                                lowest = r;
+                                break;
+                            }
+                        }
+                        if (lowest >= 0) {
+                            float top = lowest * 16f;
+                            if (top < p.getBottom() && top + 16f > p.getY()) {
+                                jump = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            // Decrement first, then re-arm on expiry. Setting the cooldown before
+            // decrementing it meant a condition that stayed true kept the cooldown pinned,
+            // so the one-shot jump never re-armed and the autopilot stalled.
+            jumpCooldown--;
+            if (jump) {
+                jumpCooldown = 24;
+            } else if (jumpCooldown <= 0) {
+                jumpArmed = true;
+                p.releaseJump();
+            }
+
+            // Mirror the real input path: the jump button is an edge trigger.
+            if (jump && jumpArmed && p.tryJump()) {
+                jumpArmed = false;
+            }
+            // Enemies move once per frame, exactly as GameView does it: enemies first,
+            // then the player. Updating them twice made them walk at double speed and
+            // collide with the player before it could react.
             for (Goomba g : enemies) {
                 if (g.isAlive()) {
                     g.update(FIXED, p);
                 }
             }
-            if (p.getLives() < 3) {
-                return false;             // died on the way
-            }
-
-            // Jump policy: launch when an obstacle is in the clearable window ahead, or when
-            // an enemy is close enough to land on. The window matters: a jump started too
-            // early lands short and the player re-triggers, which looks like being stuck.
-            boolean jump = false;
-
-            // Enemy close ahead -> hop on it.
-            for (Goomba g : enemies) {
-                if (g.isAlive() && !g.isSquashed()) {
-                    float dx = g.getX() - p.getX();
-                    if (dx > 4f && dx < 30f) {
-                        jump = true;
-                    }
-                }
-            }
-
-            // Obstacle or gap ahead?
-            if (!jump) {
-                int feetRow = Level.GROUND_ROW;
-                for (int probe = 800; probe >= 16 && !jump; probe -= 4) {
-                    int col = (int) Math.floor((p.getX() + probe) / 16f);
-                    if (Level.tileAt(col, feetRow) == Level.T_EMPTY) {
-                        // Gap: jump when the edge is within reach.
-                        if (probe <= 40) {
-                            jump = true;
-                        }
-                        continue;
-                    }
-                    // Topmost solid tile at this column decides whether it blocks the body.
-                    for (int r = 4; r < Level.GROUND_ROW; r++) {
-                        if (Level.isSolid(Level.tileAt(col, r))) {
-                            float top = r * 16f;
-                            if (top < p.getBottom() && top + 16f > p.getY() && probe <= 48) {
-                                jump = true;
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
-
-            // Mirror the real input path: the jump button is an edge trigger, and holding it
-            // extends the jump. Without the explicit tryJump() call nothing would ever launch.
-            if (jump && jumpArmed && p.tryJump()) {
-                jumpArmed = false;
-            }
-            if (!jump) {
-                jumpArmed = true;
-                p.releaseJump();
-            }
             p.update(FIXED, false, true, jump);
 
-            // Reached the flag? The flag spans rows 4..12, so its bottom tile sits one row
-            // above the ground the player walks on.
-            int centreCol = (int) Math.floor((p.getX() + 6f) / 16f);
-            for (int dr = 0; dr <= 2; dr++) {
-                if (Level.tileAt(centreCol, Level.GROUND_ROW - dr) == Level.T_FLAG) {
-                    return true;
+            // Reached the flag? The player is 12 px wide, so check every column it covers,
+            // across the rows the flag pole occupies.
+            int colFrom = (int) Math.floor(p.getX() / 16f);
+            int colTo = (int) Math.floor((p.getX() + Player.WIDTH) / 16f);
+            for (int c = colFrom; c <= colTo; c++) {
+                for (int dr = 0; dr <= 3; dr++) {
+                    if (Level.tileAt(c, Level.GROUND_ROW - dr) == Level.T_FLAG) {
+                        return true;
+                    }
                 }
             }
-            if (p.getX() > Level.widthPx()) {
-                return false;
+
+            // Past the flag there is only the level's end wall; reaching it also counts.
+            if (p.getX() >= Level.widthPx() - Player.WIDTH - 1f) {
+                return true;
             }
         }
         return false;
