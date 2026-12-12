@@ -92,8 +92,8 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean newBestScore;
     /** Index of the level currently loaded, into {@link LevelSet}. */
     private int levelIndex;
-    /** How many stages have been completed in the current run. */
-    private int levelsCleared;
+    /** Owns the run's progression rules so they can be tested without Android. */
+    private final GameProgress progress = new GameProgress();
     /** Deaths seen so far, used to snap the camera back when the player respawns. */
     private int lastDeathCount;
 
@@ -223,22 +223,15 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     /** Starts a brand new run at level 1, resetting score, lives and coins. */
     private void startNewGame() {
-        levelsCleared = 0;
-        loadLevel(0);
+        progress.restart();
+        loadLevel(progress.stageToLoad());
         player.reset();
         resetLevelState();
     }
 
-    /** Advances to the next level, keeping score, lives and coins. */
-    private void advanceLevel() {
-        loadLevel(levelIndex + 1);
-        player.respawn();
-        resetLevelState();
-    }
-
-    /** Restarts the current level, keeping score, lives and coins. */
-    private void restartCurrentLevel() {
-        loadLevel(levelIndex);
+    /** Advances to the next stage, keeping score, lives and coins. */
+    private void advanceStage() {
+        loadLevel(progress.stageToLoad());
         player.respawn();
         resetLevelState();
     }
@@ -605,15 +598,20 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 stateTimer += deltaSeconds;
                 player.addScore((int) (deltaSeconds * 250f));
                 if (stateTimer > 2.5f) {
-                    levelsCleared++;
-                    if (levelsCleared >= LevelSet.COUNT) {
-                        // Every stage finished: this is a completed run.
-                        commitScore();
-                        gameState = STATE_VICTORY;
-                        stateTimer = 0f;
-                        audio.play(Audio.VICTORY);
-                    } else {
-                        advanceLevel();
+                    switch (progress.takeNextAction()) {
+                        case ADVANCE_STAGE:
+                            advanceStage();
+                            break;
+                        case COMPLETE_RUN:
+                            commitScore();
+                            gameState = STATE_VICTORY;
+                            stateTimer = 0f;
+                            audio.stopMusic();
+                            audio.play(Audio.VICTORY);
+                            break;
+                        case NONE:
+                        default:
+                            break;
                     }
                 }
                 return;
@@ -778,6 +776,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         for (int r = r0; r <= r1; r++) {
             for (int c = c0; c <= c1; c++) {
                 if (Level.tileAt(c, r) == Level.T_FLAG) {
+                    progress.reachGoal();
                     gameState = STATE_LEVEL_CLEAR;
                     stateTimer = 0f;
                     player.addScore(1000 + timeLeft * 10);
@@ -1025,7 +1024,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         String coins = "COINS " + player.getCoins();
         String lives = "LIVES " + Math.max(0, player.getLives());
         String time = "TIME " + timeLeft;
-        String level = LevelSet.NAMES[levelIndex];
+        String level = progress.getStageName();
 
         // LIVES sits left of centre and TIME right-aligned short of the pause button, so the
         // three HUD groups never collide with each other or with the pause control.
@@ -1132,7 +1131,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case STATE_PAUSED:
                 overlayTitle(canvas, "PAUSED", 96f, 24f);
                 textPaint.setTextSize(10f);
-                canvas.drawText("Stage " + LevelSet.NAMES[levelIndex]
+                canvas.drawText("Stage " + progress.getStageName()
                         + "   Score " + player.getScore(), VIEW_WIDTH / 2f, 116f, textPaint);
                 canvas.drawText("Lives " + Math.max(0, player.getLives())
                         + "   Coins " + player.getCoins(), VIEW_WIDTH / 2f, 130f, textPaint);

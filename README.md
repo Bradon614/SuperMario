@@ -37,7 +37,8 @@ finished game rather than a programming exercise.
 | Gradle configuration resolves | ✅ Passing |
 | `./gradlew assembleDebug` | ✅ **BUILD SUCCESSFUL** — produces `app/build/outputs/apk/debug/app-debug.apk` (~41 KB) |
 | Java compilation | ✅ No errors, no warnings |
-| Headless test suites | ✅ **48/50 logic, 9/9 particle and 9/9 audio checks pass** (see [Testing](#testing)) |
+| Headless test suites | ✅ **48/50 logic, 18/18 progression, 9/9 particle, 9/9 audio checks pass** (see [Testing](#testing)) |
+| Release build | ✅ `assembleRelease` succeeds; Android Lint reports **no issues** |
 | Device-tested: original gameplay | ✅ Verified on a Samsung Galaxy Note 20 Ultra (Android 13) — see below |
 | Device-tested: art, audio and levels | ⚠️ **Build-verified and logic-tested, but not device-tested** — the test device was disconnected from USB for this stage of work |
 
@@ -261,8 +262,14 @@ the app module.
 | Suite | Result |
 | --- | --- |
 | Game logic | **48 of 50 pass** |
+| Run progression | **18 of 18 pass** |
 | Particles | **9 of 9 pass** |
 | Audio synthesis | **9 of 9 pass** |
+
+The progression suite drives `GameProgress` through the whole run — clear stage 1, advance, clear
+stages 2 and 3, win — and asserts the failure modes too: a stage cannot be cleared twice, a double
+flag claim cannot skip a stage, victory cannot fire twice, and a restart wipes the run. Extracting
+these rules from the view is what makes the victory path verifiable without a device.
 
 The two logic failures are the harness's own *autopilot* on levels 2 and 3. The same autopilot
 completes level 1 end to end, touching the flag at frame 378, which proves the model works — its
@@ -378,12 +385,19 @@ grants an extra life. Clearing all three stages wins the run; running out of liv
 # output: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Release build (unsigned unless you configure signing):
+Release build (unsigned until you configure signing):
 
 ```bash
 ./gradlew assembleRelease
 # output: app/build/outputs/apk/release/app-release-unsigned.apk
 ```
+
+The release build runs Android Lint as part of `lintVitalRelease`; it currently reports **no
+issues**. Note the release APK is unsigned — you must supply a keystore before it can be installed
+or published.
+
+> If a build ever fails with *"Could not lock execution history cache ... already been locked by
+> this process"*, a Gradle daemon is holding a stale lock. Run `./gradlew --stop` and retry.
 
 Install a built APK directly:
 

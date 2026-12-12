@@ -33,7 +33,7 @@ public class Paint {
 JAVA
 
 # Game classes with no Android dependency.
-for f in Player LevelSet Level Camera Goomba Particle ParticlePool Palette; do
+for f in Player LevelSet Level Camera Goomba Particle ParticlePool Palette GameProgress; do
   sed 's/^final class /public final class /' "$GAME/$f.java" \
       > "$BUILD/src/com/bradon/supermario/$f.java"
 done
@@ -69,6 +69,9 @@ javac -d "$BUILD/out" $(find "$BUILD/src" -name '*.java')
 echo
 echo "--- game logic ---"
 java -cp "$BUILD/out" com.bradon.supermario.GameLogicTest || true
+echo
+echo "--- run progression ---"
+java -cp "$BUILD/out" com.bradon.supermario.ProgressTest
 echo
 echo "--- particles ---"
 java -cp "$BUILD/out" com.bradon.supermario.ParticleTest
