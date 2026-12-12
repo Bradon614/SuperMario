@@ -15,3 +15,6 @@ captures/
 *.aab
 *.ap_
 *.dex
+
+# Headless test harness scratch output
+tools/logic-tests/build/

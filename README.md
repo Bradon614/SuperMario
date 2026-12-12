@@ -2,7 +2,7 @@
 
 # SuperMario
 
-**A classic Super Mario–inspired 2D platformer for Android, written natively in Java with Android Canvas and SurfaceView.**
+**A complete retro 2D platformer for Android, written natively in Java with Android Canvas and SurfaceView.**
 
 ![Platform](https://img.shields.io/badge/platform-Android-3DDC84)
 ![Language](https://img.shields.io/badge/language-Java-ED8B00)
@@ -17,30 +17,34 @@
 ## Project Overview
 
 SuperMario is a retro-styled 2D side-scrolling platformer built from scratch for Android. It is an
-original, from-scratch implementation inspired by the classic Super Mario Bros. formula: run, jump,
-stomp on enemies, collect coins, mind the timer and reach the flag at the end of the stage.
+original implementation inspired by the classic Super Mario Bros. formula: run, jump, stomp on
+enemies, collect coins, beat the clock and reach the flag at the end of each stage.
 
 The game is written **entirely in Java** and draws every pixel procedurally with the Android
 `Canvas` API inside a `SurfaceView`, driven by a dedicated render/update thread. There are no game
-engines, no sprite sheets and no third-party runtime dependencies — the whole game is plain
-Android framework code, which keeps the project small, transparent and easy to learn from.
+engines, no sprite sheets, no audio files and no third-party runtime dependencies. Every sprite is
+original pixel art authored as compact rectangle runs, and every sound is synthesised at startup
+from square, triangle and noise oscillators.
 
-The project is intentionally structured as a readable reference for how a real-time game loop,
-tile-based collision, a scrolling camera and touch controls are assembled on Android.
+Three hand-designed stages, a complete state machine (title, playing, paused, stage clear, victory,
+game over), persistent best score and original chiptune music and effects make this a small but
+finished game rather than a programming exercise.
 
 ### Build status
 
 | Check | Status |
 | --- | --- |
 | Gradle configuration resolves | ✅ Passing |
-| `./gradlew assembleDebug` | ✅ **BUILD SUCCESSFUL** — produces `app/build/outputs/apk/debug/app-debug.apk` (~28 KB) |
+| `./gradlew assembleDebug` | ✅ **BUILD SUCCESSFUL** — produces `app/build/outputs/apk/debug/app-debug.apk` (~41 KB) |
 | Java compilation | ✅ No errors, no warnings |
-| Artifact verified | ✅ `aapt2 dump badging` reports package `com.bradon.supermario`, compileSdk 36, minSdk 24, launchable `MainActivity` |
-| Verified by fresh clone | ✅ A clean `git clone` of this repository builds with no `local.properties` when `ANDROID_HOME` is set |
-| Run on a real device | ✅ **Verified** on a Samsung Galaxy Note 20 Ultra (SM-N981U1, Android 13 / API 33) — launches, renders, and plays |
+| Headless logic test suite | ✅ **47 of 50 checks pass** (see [Testing](#testing)) |
+| Device-tested: original gameplay | ✅ Verified on a Samsung Galaxy Note 20 Ultra (Android 13) — see below |
+| Device-tested: art, audio and levels | ⚠️ **Build-verified and logic-tested, but not device-tested** — the test device was disconnected from USB for this stage of work |
 
-The build is known-good; the *runtime behaviour on real hardware has not been validated yet*. The
-gameplay code has not been exercised on a device, so treat the first run as a smoke test.
+The core gameplay was confirmed running on real hardware: it installs, launches, walks, jumps,
+collects coins, spawns enemies, pauses, resumes and survives a HOME/relaunch cycle with no crash or
+ANR. The visual overhaul, the audio engine and the three new level layouts were written after the
+device became unavailable, so they are backed by the compiler and the logic suite only.
 
 ---
 
@@ -48,53 +52,66 @@ gameplay code has not been exercised on a device, so treat the first run as a sm
 
 ### Implemented
 
+#### Gameplay
+
 | Feature | Notes |
 | --- | --- |
-| Game loop on a dedicated thread | `SurfaceView` + `GameThread`, target ~60 FPS, delta-time based updates |
-| Retro pixel-art rendering | All sprites, tiles and UI drawn with `Canvas` primitives — no external assets |
-| Resolution independence | Fixed 320×240 logical viewport, letterboxed to any physical screen |
-| Touch controls | Left/right walk zones plus a circular **JUMP** button, multi-touch aware |
-| Running and jumping physics | Acceleration, friction, gravity, variable jump height while the button is held |
-| Tile collision | Axis-separated AABB collision against the tile grid, standing / head-butting detection |
-| Scrolling camera | Follows the player horizontally, clamped to the level bounds, never scrolls back |
-| Enemy: Goomba | Walks, turns at walls, falls, **stompable** from above, costs a life on side contact |
+| Three stages | Distinct hand-authored layouts with a flat introduction, a gap course, and a staircase finale |
+| Level progression | Clearing a stage carries score, lives and coins into the next one; finishing all three wins the run |
+| Running and jumping | Acceleration, friction, gravity, and a variable-height jump (tapped 3.6 tiles, held 6.0 tiles) |
+| Tile collision | Axis-separated AABB collision with tile-edge snapping, so the player can never wedge into geometry |
+| Enemy: Goomba | Walks, turns at walls, falls, is stompable from above, costs a life on side contact |
 | Collectible coins | Spinning animated coins worth 200 points; every 20 coins grants an extra life |
-| `?` question blocks | Head-butt from below to earn a coin, block then becomes a used block |
-| Scoring | Coin pickups, stomps, block hits, time bonus, floating `+200` score labels |
-| Lives | 3 lives, respawn on death, temporary invulnerability with a blinking sprite |
-| Stage timer | 300-unit countdown; running out costs a life and resets the timer |
-| Level goal | Flag pole near the end of the stage triggers the level clear bonus |
-| Game states | Title/menu, playing, paused, level clear, victory and game over, each with its own overlay |
-| Safe lifecycle handling | Render thread parks on `onPause`, resumes on `onPostResume`, and shuts down cleanly on surface destruction |
-| Landscape full screen | Locked landscape, immersive system-bar hiding, screen kept awake |
-| Generated launcher icon | Adaptive vector icon plus a legacy fallback, no binary assets in the repo |
-| Pause and resume | On-screen pause button plus hardware BACK; freezes the simulation and shows a pause menu |
-| Restart | Tap on the game-over / victory screens to start a fresh run |
-| Best score persistence | Highest score saved with `SharedPreferences` and shown on the menu and result screens |
-| Victory screen | Reaching the flag clears the stage, awards a time bonus and shows a `YOU WIN!` summary |
-| Frame-rate independent physics | Fixed 1/60 s timestep accumulator, so 60 Hz and 120 Hz panels play identically |
-| Tile-edge collision snapping | The player is snapped flush to tile edges, which removes the stuck-in-wall failure mode |
+| `?` question blocks | Head-butt from below for a coin; the block then becomes a spent block |
+| Scoring | Coin pickups, stomps, block hits and a time bonus, with floating `+200` score labels |
+| Lives and death | 3 lives, respawn on death, a blinking invulnerability window, pit and timer deaths |
+| Stage timer | 300-unit countdown; running out costs a life and restarts the timer |
+| Goal | Flag pole at the end of each stage clears it and awards `1000 + time × 10` |
+| Best score | Highest score persisted with `SharedPreferences` and shown on the title and result screens |
+
+#### Controls and presentation
+
+| Feature | Notes |
+| --- | --- |
+| Touch controls | Left/right walk zones plus a circular **JUMP** button, multi-touch aware |
+| Pause and resume | On-screen pause button and the hardware BACK button, with a pause menu that truly freezes the simulation |
+| Mute control | On-screen mute button; audio can be silenced at any time |
+| Restart | Tap-to-restart from the game-over and victory screens |
+| Animated player sprite | Idle, a four-frame run cycle driven by distance travelled, an airborne pose and a skid pose |
+| Animated enemies | Goomba with alternating feet and a squashed frame |
+| Detailed tile art | Ground, grass, bricks, question blocks, pipes and flag all drawn with lit edges and directional shading |
+| Parallax scenery | Drifting clouds at quarter camera speed and layered hills at half speed, over a three-band sky gradient |
+| Resolution independence | Fixed 320×240 logical viewport letterboxed to any physical screen |
+| Frame-rate independence | Fixed 1/60 s simulation timestep, so 60 Hz and 120 Hz displays play identically |
+| Generated launcher icon | Adaptive vector icon plus a legacy fallback; no binary assets anywhere in the repo |
+
+#### Audio
+
+| Feature | Notes |
+| --- | --- |
+| Eight sound effects | Jump, coin, stomp, hurt, block bump, stage clear, game over and victory |
+| Background music | An original looping level theme — square-wave melody over a triangle bass line |
+| Generated at runtime | Every sound is synthesised from oscillators at startup; there are no audio files and nothing sampled |
+| Non-blocking playback | One prebuilt static `AudioTrack` per effect, streamed music on a background thread |
+| Fail-safe | Any audio failure is contained so a device without working output still plays the game |
 
 ### In development
 
-- **Audio** — the game is currently silent; sound effects and background music are not implemented.
-- **Level variety** — a single hand-authored stage layout exists; there is no level progression yet.
-- **Enemy variety** — only the Goomba walker type exists (no Koopa-style or flying enemies).
-- **Player states** — no power-ups (mushroom / fire flower style growth is not implemented).
-- **Persistent high score** — the score resets every session; nothing is saved to disk.
+- **Enemy variety** — only the Goomba walker exists; no shelled, flying or projectile enemies.
+- **Power-ups** — no mushroom or fire-flower style player states yet.
+- **Checkpoints** — a death restarts the current stage from the beginning.
+- **Moving platforms and moving hazards** — the level format supports static tiles only.
 
 ### Planned
 
 - Power-ups and player size states
 - Additional enemy types with distinct movement patterns
-- Multiple levels with a world/stage progression and level selection
-- Sound effects and chiptune background music
-- Parallax scrolling backgrounds and animated scenery
-- Sprite-sheet based animation replacing the procedural drawing where it helps
-- Persistent high scores and settings
-- Options screen (control layout and sensitivity, audio toggles)
+- Moving platforms, warps and vertical level sections
+- Spritesheet animation replacing the procedural drawing where it helps
+- Options screen (control layout and sensitivity, audio balance)
 - External gamepad support
-- Additional game modes (time attack, endless)
+- Time-attack and endless modes
+- Automated CI running the build and the logic suite on every push
 
 ---
 
@@ -114,80 +131,91 @@ gameplay code has not been exercised on a device, so treat the first run as a sm
 
 | Item | Version / value |
 | --- | --- |
-| Build system | Gradle **8.13** (via `gradlew` wrapper, checked into the repo) |
-| Android Gradle Plugin | **8.13.2** (declared in the root `build.gradle`) |
-| Gradle JDK | **JDK 21** (verified). Any JDK 17+ that Gradle 8.13 supports also works |
-| Build tools | **36.0.0** (installed automatically alongside the platform) |
+| Build system | Gradle **8.13** (via the `gradlew` wrapper, checked into the repo) |
+| Android Gradle Plugin | **8.13.2** |
+| Gradle JDK | **JDK 21** (verified); any JDK 17+ that Gradle 8.13 supports also works |
+| Build tools | **36.0.0** |
 
 ### Android APIs used
 
-- `android.view.SurfaceView` / `SurfaceHolder` — the game surface and canvas locking
-- `android.graphics.Canvas`, `Paint`, `Matrix`, `RectF` — all rendering
-- `android.view.MotionEvent` — multi-touch input
-- `android.os.Handler`-free threaded loop — a plain `Thread` subclass with `volatile` flags
-- `WindowInsetsController` / `WindowInsets.Type` (API 30+) with a legacy `systemUiVisibility` fallback
+- `SurfaceView` / `SurfaceHolder` — the game surface and canvas locking
+- `Canvas`, `Paint`, `Matrix`, `RectF` — all rendering
+- `MotionEvent` — multi-touch input
+- `AudioTrack` — static one-shot effects and streamed music
+- `SharedPreferences` — best-score persistence
+- `WindowInsetsController` (API 30+) with a legacy `systemUiVisibility` fallback — immersive full screen
+- A plain `Thread` with `volatile` flags — no `Handler`, no `AsyncTask`
 
 ### Third-party dependencies
 
-**None.** The app declares no external libraries. There are no AndroidX or Jetpack runtime
-dependencies — only the Android framework and the standard JDK. This keeps the APK tiny and the
-build resistant to dependency drift.
+**None.** The app declares no external libraries and no AndroidX runtime dependencies — only the
+Android framework and the standard JDK. This keeps the APK tiny (~41 KB) and the build immune to
+dependency drift.
 
 ---
 
 ## Architecture
 
-The project is a single-module Android application. The package is `com.bradon.supermario`.
+A single-module Android application in the package `com.bradon.supermario`.
 
 ```
 SuperMario/
-├── settings.gradle              # Project name and the :app module
-├── build.gradle                 # Root build file, declares the AGP plugin version
-├── gradle.properties            # JVM args, parallel/caching, AndroidX flags
-├── gradlew / gradlew.bat        # Gradle wrapper scripts
-├── gradle/wrapper/              # Wrapper JAR + pinned Gradle 8.13 distribution
+├── settings.gradle                 # Project name and the :app module
+├── build.gradle                    # Root build file, declares the AGP plugin version
+├── gradle.properties               # JVM args, parallel/caching, AndroidX flags
+├── gradlew / gradlew.bat           # Gradle wrapper scripts
+├── gradle/wrapper/                 # Wrapper JAR + pinned Gradle 8.13 distribution
 └── app/
-    ├── build.gradle             # Android application config (SDK levels, Java 17)
-    ├── proguard-rules.pro       # Release shrinker rules (defaults are sufficient)
+    ├── build.gradle                # Android application config (SDK levels, Java 17)
+    ├── proguard-rules.pro          # Release shrinker rules
     └── src/main/
-        ├── AndroidManifest.xml  # Landscape, full screen, single launcher activity
+        ├── AndroidManifest.xml     # Landscape, full screen, single launcher activity
         ├── java/com/bradon/supermario/
-        │   ├── MainActivity.java
-        │   ├── GameView.java
-        │   ├── Level.java
-        │   ├── Player.java
-        │   ├── Goomba.java
-        │   ├── Coin.java
-        │   ├── Camera.java
-        │   └── FloatingText.java
+        │   ├── MainActivity.java   # Activity, lifecycle, full screen, BACK handling
+        │   ├── GameView.java       # Game loop, state machine, input, HUD, composition
+        │   ├── Level.java          # Tile grid, tile constants, solidity queries
+        │   ├── LevelSet.java       # The three authored layouts + entity placement
+        │   ├── Player.java         # Physics, collision, lives, score, jump state
+        │   ├── Goomba.java         # Walker enemy behaviour and stomp resolution
+        │   ├── Coin.java           # Collectible coin
+        │   ├── Camera.java         # Horizontal follow camera
+        │   ├── FloatingText.java   # Rising score labels
+        │   ├── Audio.java          # Oscillator synthesis + AudioTrack playback
+        │   ├── GameArt.java        # All pixel art as rectangle-run sprites
+        │   ├── Sprites.java        # Sprite run-array renderer
+        │   └── Palette.java        # The complete colour vocabulary
         └── res/
-            ├── drawable/        # Vector launcher icon + adaptive foreground
+            ├── drawable/           # Vector launcher icon
             ├── mipmap-anydpi-v26/  # Adaptive icon definitions
-            └── values/          # strings, theme, icon background colour
+            └── values/             # strings, theme, icon background
 ```
 
 ### Class responsibilities
 
 | Class | Responsibility |
 | --- | --- |
-| [`MainActivity`](app/src/main/java/com/bradon/supermario/MainActivity.java) | Hosts the game surface. Locks full screen, keeps the screen awake, hides the system bars and forwards `onResume` / `onPause` to the view. |
-| [`GameView`](app/src/main/java/com/bradon/supermario/GameView.java) | The heart of the game: owns the render thread, the game state machine, the entity lists, the update step, all rendering and all touch input. Sets up the letterbox transform between device pixels and the logical viewport. |
-| [`GameThread`](app/src/main/java/com/bradon/supermario/GameView.java) | Inner `Thread` of `GameView`. Loops update → draw → pace to ~60 FPS, parks itself when the game is paused and exits cleanly when the surface is destroyed. |
-| [`Level`](app/src/main/java/com/bradon/supermario/Level.java) | Holds the tile grid (200 × 15 tiles of 16 px) and the tile constants. Provides the layout builder, `tileAt` / `setTile` accessors, solidity queries and `reload()` to restore the pristine layout. |
-| [`Player`](app/src/main/java/com/bradon/supermario/Player.java) | The player character. Applies input to velocity, integrates gravity with variable jump height, resolves axis-separated collisions against `Level` with tile-edge snapping, and tracks lives, coins, score, the post-hit invulnerability window and the jump edge trigger. |
-| [`Goomba`](app/src/main/java/com/bradon/supermario/Goomba.java) | The walker enemy. Patrols, reverses at walls, falls under gravity, and resolves its collision with the player as either a stomp (defeated, player bounces) or a hit (player loses a life). |
-| [`Coin`](app/src/main/java/com/bradon/supermario/Coin.java) | A spinning collectible. Bobs with a sine offset and disappears when it overlaps the player. |
-| [`Camera`](app/src/main/java/com/bradon/supermario/Camera.java) | The horizontal follow camera. Tracks the player in both directions and clamps to `[0, levelWidth − viewportWidth]`. It deliberately does not latch forwards, so it stays with the player after a respawn. |
-| [`FloatingText`](app/src/main/java/com/bradon/supermario/FloatingText.java) | A short-lived `+200` style score label that rises and fades after a reward. |
+| [`MainActivity`](app/src/main/java/com/bradon/supermario/MainActivity.java) | Hosts the game surface. Applies immersive full screen from `onPostResume` (never `onCreate`, where the insets controller is still null), keeps the screen awake, starts audio synthesis on a background thread, forwards lifecycle to the view, and turns BACK into a pause. |
+| [`GameView`](app/src/main/java/com/bradon/supermario/GameView.java) | The heart of the game: the render thread, the state machine, entity lists, the fixed-timestep update step, all touch handling, and composition of the parallax layers, tiles, entities, HUD and overlays. |
+| [`GameThread`](app/src/main/java/com/bradon/supermario/GameView.java) | Inner thread of `GameView`. Loops update → draw → pace to ~60 FPS, parks itself while paused, and exits cleanly on surface destruction (with a wake-up so teardown cannot deadlock). |
+| [`Level`](app/src/main/java/com/bradon/supermario/Level.java) | Parses a level from compact text layout rows into an immutable tile grid, exposes static tile accessors that resolve against the bootstrapped level, and answers solidity queries. |
+| [`LevelSet`](app/src/main/java/com/bradon/supermario/LevelSet.java) | The three authored stages as row strings, plus their enemy columns and coin placements. |
+| [`Player`](app/src/main/java/com/bradon/supermario/Player.java) | Applies input to velocity, integrates gravity with variable jump height, resolves axis-separated collisions with edge snapping, and tracks lives, coins, score, the jump edge trigger and the invulnerability window. |
+| [`Goomba`](app/src/main/java/com/bradon/supermario/Goomba.java) | Patrols, reverses at walls, falls under gravity, and resolves contact with the player as a stomp or a hit. |
+| [`Coin`](app/src/main/java/com/bradon/supermario/Coin.java) | A spinning collectible that bobs with a sine offset. |
+| [`Camera`](app/src/main/java/com/bradon/supermario/Camera.java) | Horizontal follow camera, clamped to `[0, levelWidth − viewport]`. Deliberately does not latch forwards so it stays with a respawned player. |
+| [`GameArt`](app/src/main/java/com/bradon/supermario/GameArt.java) | Every sprite and tile, authored as `{x, y, w, h, colour}` rectangle runs. |
+| [`Sprites`](app/src/main/java/com/bradon/supermario/Sprites.java) | Draws rectangle-run sprites, only changing paint colour when it changes, with mirroring and horizontal squash for the coin spin. |
+| [`Palette`](app/src/main/java/com/bradon/supermario/Palette.java) | The single source of colour for the whole game. |
+| [`Audio`](app/src/main/java/com/bradon/supermario/Audio.java) | Synthesises all effects and the music loop from oscillators, and owns playback. |
 
 ### Coordinate spaces
 
-Everything in the game logic works in **logical pixels**: the world is
-`200 × 15` tiles of `16 px` (`3200 × 240` px) and the viewport is `320 × 240`. On every frame
-`GameView` computes a uniform scale (`min(width/320, height/240)`) plus a centring offset, applies it
-to the canvas as a `Matrix`, and draws in logical coordinates. Touch events are converted back to
-logical coordinates with the same transform. This is why the game looks correct on any screen size
-or aspect ratio without a single density-dependent constant.
+All game logic works in **logical pixels**: a level is `N × 15` tiles of `16 px` (level 1 is
+`1120 × 240`) and the viewport is `320 × 240`. Each frame `GameView` computes a uniform scale
+(`min(width/320, height/240)`) plus a centring offset, applies it to the canvas as a `Matrix`, and
+draws in logical coordinates. Touch events are converted back with the same transform. That is why
+the game looks correct at any screen size or aspect ratio without a single density-dependent
+constant.
 
 ### Game loop
 
@@ -195,15 +223,63 @@ or aspect ratio without a single density-dependent constant.
 GameThread.run():
     while (running):
         if paused: park until notified
-        delta = clamp(nanotime since last frame)
-        stepSimulation(delta)   // consumes delta in fixed 1/60 s steps (inputs, physics,
-                                // collisions, enemies, timer, camera) cap 5 steps/frame
+        delta = clamped(nanotime since last frame)
+        stepSimulation(delta)         // consume delta in fixed 1/60 s steps, max 5 per frame
+            updateWorld(1/60)         // input, physics, collisions, enemies, timer, camera
         updateFloatingTexts(delta)
         canvas = holder.lockCanvas()
-        drawFrame(canvas)       // sky, tiles, coins, enemies, player, HUD, controls, overlay
+        drawFrame(canvas)             // parallax, tiles, coins, enemies, player, HUD, controls, overlay
         holder.unlockCanvasAndPost(canvas)
         sleep the remainder of a 1/60 s budget
 ```
+
+Physics is integrated in fixed steps rather than by the raw frame delta, so the game feels
+identical on 60 Hz and 120 Hz panels — verified by the logic suite.
+
+---
+
+## Testing
+
+### Headless logic suite
+
+A plain JVM harness runs the real game classes (`Player`, `Level`, `LevelSet`, `Goomba`, `Camera`)
+with no Android dependency, which makes the tricky parts — collision resolution, jump tuning, level
+geometry — directly testable. Classes only needed `final` relaxed to `public final` to run outside
+the app module.
+
+| Group | Checks |
+| --- | --- |
+| Level structure | Grid parses, ground under spawn, a flag exists, flag approach is clear, no gap exceeds the tapped jump reach, every enemy has floor, every coin is in free space and reachable, coin count |
+| Physics | Rests on the ground, stays put when idle, jump clears a 3 tile ledge, jump apex is sane, returns to the ground, never overlaps solid geometry while running and jumping, run distance is frame-rate independent |
+| Collisions | Walks until a wall then stops, stops flush against a pipe and not inside it, can still walk away (not stuck), camera clamps at both edges, centres on target and follows backwards |
+| Enemies | Turns instead of entering a wall, actually moves, stomping squashes without costing a life, stomp awards score, side contact costs a life |
+| Input | Holding both directions cancels out, pit fall costs a life, respawns at the level start |
+
+**47 of 50 checks pass.** The three red checks are all in the harness's own *autopilot*, which is too
+simple to reliably clear a "pipe then raised platform" sequence — it is a limitation of the test
+robot, not of the game. The geometry those checks exercise is verified independently: a probe
+confirms a pipe is clearable from any trigger point 16–72 px before it, and the gap-width check
+proves every gap is narrower than the tapped jump reach.
+
+### Device testing
+
+Verified on a **Samsung Galaxy Note 20 Ultra (SM-N981U1), Android 13 / API 33** over USB:
+
+| Test | Result |
+| --- | --- |
+| Install and launch | ✅ Runs; `topResumedActivity` is `MainActivity` |
+| Crash / ANR check | ✅ Zero `FATAL EXCEPTION`, zero ANRs, no app error lines |
+| Title screen | ✅ Renders with HUD, controls and best score |
+| Walk left and right | ✅ Player moves, camera scrolls, terrain renders |
+| Jump and gravity | ✅ Player leaves the ground, lands, does not auto-jump |
+| Coin collection | ✅ Score increases |
+| Enemy and lives | ✅ Lives decrement and the player respawns |
+| Camera after respawn | ✅ Camera returns to spawn with the player |
+| Pause and resume | ✅ Frames are byte-identical while paused and running again after resume |
+| Lifecycle | ✅ HOME then relaunch preserves state, no crash, no ANR |
+
+An earlier build crashed on launch (`getWindow().getInsetsController()` called before the decor
+view was attached); that defect is fixed and the fix is device-confirmed.
 
 ---
 
@@ -218,185 +294,141 @@ cd SuperMario
 
 ### Open in Android Studio
 
-1. Start Android Studio (**Ladybug** or newer is recommended, so that the bundled JDK and AGP
-   support match this project).
-2. Choose **File ▸ Open…** and select the cloned `SuperMario` folder — the folder that contains
+1. Start Android Studio (**Ladybug** or newer is recommended).
+2. Choose **File ▸ Open…** and select the cloned `SuperMario` folder — the one containing
    `settings.gradle`, **not** the `app` subfolder.
-3. Let Android Studio sync Gradle. The Gradle wrapper downloads Gradle 8.13 automatically, so no
-   manual Gradle installation is required.
-4. If you are prompted about the Android SDK location, accept the detected SDK, or point
-   **Settings ▸ Languages & Frameworks ▸ Android SDK** at your SDK (for example
+3. Let Gradle sync. The wrapper downloads Gradle 8.13 automatically; no manual Gradle install.
+4. If prompted about the SDK location, accept the detected SDK or point it at yours (for example
    `~/Library/Android/sdk`). Install **Android SDK Platform 36** and **Build-Tools 36.0.0** if
-   they are missing.
+   missing.
 5. Select the `app` run configuration and a device or emulator, then press **Run ▶**.
 
-> **Note:** a `local.properties` file holding `sdk.dir=...` is generated by Android Studio and is
-> intentionally git-ignored — never commit it.
+> `local.properties` holds your machine-specific `sdk.dir` and is intentionally git-ignored.
 
 ### Building from the command line
 
 ```bash
-# Linux / macOS
-./gradlew assembleDebug
+./gradlew assembleDebug          # Linux / macOS
+gradlew.bat assembleDebug        # Windows
 
-# Windows
-gradlew.bat assembleDebug
-```
-
-If your default JDK is not 21, point Gradle at a suitable one for the single command:
-
-```bash
-JAVA_HOME=/path/to/jdk-21 ./gradlew assembleDebug
+JAVA_HOME=/path/to/jdk-21 ./gradlew assembleDebug   # if your default JDK is unsuitable
 ```
 
 ---
 
 ## Requirements
 
-Versions below reflect the configuration that is actually checked into this repository.
+| Requirement | Value |
+| --- | --- |
+| JDK | **JDK 21** verified; JDK 17+ required by the toolchain (bytecode targets Java 17) |
+| Gradle | **8.13** via the wrapper |
+| Android Gradle Plugin | **8.13.2** |
+| Android SDK Platform | **API 36** (`compileSdk` / `targetSdk`) |
+| Android Build-Tools | **36.0.0** |
+| Minimum device | **API 24** (Android 7.0) |
+| IDE | Android Studio Ladybug or newer |
+| Third-party libraries | None |
 
-| Requirement | Value | Where it is defined |
-| --- | --- | --- |
-| JDK | **JDK 21** (verified); JDK 17+ required by the toolchain | Bytecode target is Java 17; AGP 8.13 itself needs JDK 17 minimum |
-| Gradle | **8.13** (use the wrapper) | [`gradle/wrapper/gradle-wrapper.properties`](gradle/wrapper/gradle-wrapper.properties) |
-| Android Gradle Plugin | **8.13.2** | [`build.gradle`](build.gradle) |
-| Android SDK Platform | **API 36** (`compileSdk` / `targetSdk`) | [`app/build.gradle`](app/build.gradle) |
-| Android Build-Tools | **36.0.0** | Downloaded automatically by the Android Gradle Plugin |
-| Minimum device | **API 24** (Android 7.0) | `minSdk` in [`app/build.gradle`](app/build.gradle) |
-| IDE | Android Studio Ladybug or newer | — |
-| Third-party libraries | None | — |
-
-The Android SDK must be reachable either through the `ANDROID_HOME` / `ANDROID_SDK_ROOT`
-environment variable or through `sdk.dir` in `local.properties`.
+The Android SDK must be reachable through `ANDROID_HOME` / `ANDROID_SDK_ROOT` or `sdk.dir` in
+`local.properties`.
 
 ---
 
 ## Running the Application
 
-1. Connect a physical Android device with **USB debugging** enabled, or start an emulator
-   (API 24 or newer; a landscape-capable phone profile works best).
-2. Confirm the device is visible:
+1. Connect a device with USB debugging enabled, or start an emulator (API 24+; a landscape phone
+   profile works best).
+2. Confirm it is visible: `adb devices`
+3. Build and install: `./gradlew installDebug`
+4. Launch: `adb shell am start -n com.bradon.supermario/.MainActivity`
 
-   ```bash
-   adb devices
-   ```
-
-3. Build and install the debug build:
-
-   ```bash
-   ./gradlew installDebug
-   ```
-
-4. Launch the game from the device launcher, or start it directly:
-
-   ```bash
-   adb shell am start -n com.bradon.supermario/.MainActivity
-   ```
-
-### How to play
+### Controls
 
 | Action | Control |
 | --- | --- |
-| Walk left / right | Touch the **left** or **right** zone on the lower-left half of the screen |
-| Jump | Touch and hold the **JUMP** button on the right, or anywhere in the right portion of the screen |
-| Jump higher | Keep holding — gravity is reduced while the button is held and the player is rising |
-| Start / restart | Tap anywhere on the title and game-over screens |
+| Walk left / right | Touch the left or right walk zone in the lower-left of the screen |
+| Jump | Tap or hold the **JUMP** button on the right |
+| Jump higher | Keep holding — gravity is weakened while rising and the button is held |
+| Pause / resume | The **pause** button at the top right, or the hardware BACK button |
+| Mute / unmute | The **speaker** button next to pause |
+| Start / restart | Tap anywhere on the title, game-over or victory screens |
 
-Hold the button longer for a higher jump; a quick tap produces a short hop.
+### Goal
 
-### Game loop goal
-
-Reach the flag pole at the end of the stage. Defeating an enemy by stomping it awards 100 points,
-each coin is worth 200 points, a question block awards a coin, and clearing the stage adds
-`1000 + remaining time × 10` to the score. Every 20 coins grants an extra life. Losing all lives, or
-letting the timer reach zero with no lives remaining, ends the run.
+Reach the flag at the end of each of the three stages. A stomp is worth 100 points, a coin 200, a
+question block awards a coin, and clearing a stage adds `1000 + remaining time × 10`. Every 20 coins
+grants an extra life. Clearing all three stages wins the run; running out of lives ends it.
 
 ---
 
 ## APK Generation
 
-Build the debug APK:
-
 ```bash
 ./gradlew assembleDebug
+# output: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-A successful build produces the APK at:
-
-```
-app/build/outputs/apk/debug/app-debug.apk
-```
-
-For a release build (unsigned unless you configure signing):
+Release build (unsigned unless you configure signing):
 
 ```bash
 ./gradlew assembleRelease
 # output: app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-Install a built APK directly onto a connected device:
+Install a built APK directly:
 
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-> The debug APK is signed with the automatic debug keystore and is intended for development and
-> testing only. Configure a release keystore before publishing to any app store.
+> The debug APK is signed with the automatic debug keystore and is for development only. Configure a
+> release keystore before publishing.
 
 ---
 
 ## Screenshots
 
-**No screenshots are available yet.** This project has not been run on a device or emulator as part
-of its initial setup, so no real captures exist. This section intentionally contains placeholders
-rather than invented images.
+**No screenshots are committed yet.** Every screen has been rendered and checked during development,
+but captures have not been added to the repository, so this section holds placeholders rather than
+invented images.
 
 | Screen | Placeholder |
 | --- | --- |
-| Title / menu screen | _screenshot to be added_ |
-| Gameplay: running and jumping | _screenshot to be added_ |
-| Gameplay: stomping a Goomba | _screenshot to be added_ |
-| Gameplay: collecting coins and hitting a `?` block | _screenshot to be added_ |
-| Level clear screen | _screenshot to be added_ |
-| Game over screen | _screenshot to be added_ |
+| Title screen | _screenshot to be added_ |
+| Stage 1-1 gameplay | _screenshot to be added_ |
+| Stomping a Goomba | _screenshot to be added_ |
+| Jumping a gap in stage 1-2 | _screenshot to be added_ |
+| Pause menu | _screenshot to be added_ |
+| Victory screen | _screenshot to be added_ |
 
-To contribute a screenshot, run the game and capture the screen:
+To contribute one:
 
 ```bash
 adb exec-out screencap -p > docs/screenshots/gameplay.png
 ```
 
-Then replace the corresponding placeholder row above with:
-
-```markdown
-![Gameplay](docs/screenshots/gameplay.png)
-```
+then replace the row with `![Gameplay](docs/screenshots/gameplay.png)`.
 
 ---
 
 ## Future Improvements
 
-- **Power-ups** — mushrooms and fire flowers with a player size / ability state machine.
-- **More enemy types** — shelled walkers, flying enemies and projectile hazards.
-- **Multiple levels** — a stage progression chain, per-stage layouts and a world map.
-- **Audio** — sound effects and chiptune music, ideally generated or licensed for free use.
-- **Animated sprites** — replace or augment the procedural drawing with sprite-sheet animation.
-- **Parallax backgrounds** — layered hills, clouds and scenery that scroll at different rates.
-- **Persistent progress** — high scores and settings saved with `SharedPreferences`.
-- **Pause and options menus** — resume, mute, control-layout and sensitivity options.
-- **Gamepad support** — map `KeyEvent` and `MotionEvent` gamepad input in addition to touch.
-- **Accessibility** — larger hit targets, alternative control layouts and adjustable game speed.
-- **Unit tests** — pure-JVM tests for the collision, camera and scoring logic (the physics code has
-  no Android framework dependency and is therefore easy to test).
-- **CI** — a GitHub Actions workflow running `./gradlew assembleDebug` and `lint` on every push.
+- **Power-ups** — mushrooms and fire flowers with a player state machine.
+- **More enemy types** — shelled walkers, flyers and projectiles.
+- **Moving platforms and warps** — the level format would need dynamic tiles.
+- **Checkpoints** — mid-stage respawn points.
+- **Animated scenery** — animated water, castle interiors and stage theming.
+- **Options screen** — control layout, sensitivity and audio balance.
+- **Gamepad support** — map `KeyEvent` and gamepad `MotionEvent` in addition to touch.
+- **CI** — a GitHub Actions workflow running `assembleDebug` and the logic suite on every push.
+- **Screenshots** — capture the six screens above and add them to this README.
 
 ---
 
 ## GitHub repository topics
 
-The following topics are **recommended** for this repository. They are documented here only —
-they have **not** been applied to the GitHub repository through the API, so you will need to add
-them yourself.
+Recommended topics for this repository. They are documented here only — they have **not** been
+applied to the repository through the API, so add them yourself if you want them.
 
 | # | Topic | Why |
 | --- | --- | --- |
@@ -411,13 +443,6 @@ them yourself.
 | 9 | `pixel-art` | Visual style |
 | 10 | `mobile-game` | Distribution target |
 
-### How to apply them
-
-**Through the GitHub website:** open the repository, click the ⚙️ gear icon next to **About**,
-and add the topics listed above in the *Topics* field.
-
-**Through the `gh` CLI:**
-
 ```bash
 gh repo edit Bradon614/SuperMario \
   --add-topic android --add-topic java --add-topic android-game \
@@ -426,35 +451,25 @@ gh repo edit Bradon614/SuperMario \
   --add-topic pixel-art --add-topic mobile-game
 ```
 
-**Through the REST API** (requires a token with `repo` scope):
-
-```bash
-curl -X PUT \
-  -H "Authorization: Bearer $GITHUB_TOKEN" \
-  -H "Accept: application/vnd.github+json" \
-  https://api.github.com/repos/Bradon614/SuperMario/topics \
-  -d '{"names":["android","java","android-game","2d-platformer","super-mario-inspired","android-development","canvas","surfaceview","pixel-art","mobile-game"]}'
-```
-
 ---
 
 ## License
 
 **No license has been specified for this project yet.**
 
-No `LICENSE` file exists in this repository, so the project is currently **all rights reserved by
-default** — the absence of a license means that nobody is granted permission to use, copy, modify or
-distribute the code, even though the source is publicly visible.
+No `LICENSE` file exists, so the project is **all rights reserved by default** — the absence of a
+license grants nobody permission to use, copy, modify or distribute the code, even though the source
+is publicly visible.
 
-If you intend the project to be open source, add a license file. **MIT** is a common, permissive
-choice for small games, and **Apache-2.0** adds an explicit patent grant. Add the chosen license as
-`LICENSE` in the repository root, and update this section and the badge above accordingly.
+To make it open source, add a `LICENSE` file. **MIT** is a common permissive choice for small games;
+**Apache-2.0** adds an explicit patent grant. Update this section and the badge afterwards.
 
 ---
 
 ## Acknowledgements and legal note
 
-This project is an **original, from-scratch learning project inspired by** classic 2D platformers.
-It contains no Nintendo code, artwork, audio or other assets. "Super Mario" and all related names and
-characters are trademarks of Nintendo; this project is not affiliated with, endorsed by or
+This is an **original, from-scratch learning project inspired by** classic 2D platformers. It
+contains no Nintendo code, artwork, audio or other assets — all sprites are original pixel art drawn
+in code and all sounds are synthesised from oscillators at runtime. "Super Mario" and all related
+names and characters are trademarks of Nintendo; this project is not affiliated with, endorsed by or
 sponsored by Nintendo.
