@@ -61,7 +61,7 @@ final class Goomba {
         }
 
         // Fall out of the world: remove silently.
-        if (y > Level.HEIGHT_PX + 64f) {
+        if (y > Level.heightPx() + 64f) {
             alive = false;
             return;
         }

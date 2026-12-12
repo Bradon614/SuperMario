@@ -28,7 +28,7 @@ final class Player {
     private static final float INVULNERABLE_TIME = 1.6f;
 
     /** Spawn point, in logical level pixels: three tiles in, standing on the ground row. */
-    private static final float START_X = 3f * Level.TILE_SIZE;
+    private static final float START_X = LevelSet.SPAWN_COL * Level.TILE_SIZE;
     private static final float START_Y = Level.GROUND_ROW * Level.TILE_SIZE - HEIGHT;
 
     private float x;
@@ -80,6 +80,18 @@ final class Player {
         invulnerableTimer = INVULNERABLE_TIME;
         jumpInProgress = false;
         deathCount = 0;
+        teleport(START_X, START_Y);
+    }
+
+    /** Restores only the player's position and motion, keeping score, coins and lives. */
+    void respawn() {
+        onGround = false;
+        facingRight = true;
+        runAnimTimer = 0f;
+        animTimer = 0f;
+        invulnerable = true;
+        invulnerableTimer = INVULNERABLE_TIME;
+        jumpInProgress = false;
         teleport(START_X, START_Y);
     }
 
@@ -154,7 +166,7 @@ final class Player {
         runAnimTimer += Math.abs(velocityX) * 2.2f;
 
         // Pit death.
-        if (y > Level.HEIGHT_PX + 40f) {
+        if (y > Level.heightPx() + 40f) {
             hurt();
         }
     }

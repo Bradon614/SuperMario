@@ -1,35 +1,44 @@
 package com.bradon.supermario;
 
 /**
- * Shared level layout and tile constants.
+ * The active level: a tile grid parsed from a compact text layout.
  *
- * <p>The level is a fixed tile grid. Each tile is drawn procedurally at
- * {@link #TILE_SIZE} logical pixels, so the whole game is resolution independent:
- * the camera, the player and every entity work in this logical coordinate space.</p>
+ * <p>A level is authored as an array of row strings where each character maps to one tile.
+ * See {@link LevelSet} for the actual layouts. Rows cover grid rows {@link #FIRST_ROW} to
+ * {@link #GROUND_ROW}; everything above is open sky.</p>
+ *
+ * <p>{@link #bootstrap(Level)} installs the level that the static tile accessors read from,
+ * which lets entities query tiles without every call site needing a reference.</p>
  */
 final class Level {
 
-    private Level() {
-        // Constants holder.
-    }
+    // Instances are only created through create(...); all tile queries go through the
+    // static accessors, which resolve against the currently bootstrapped level.
 
     /** Logical size of one tile, in pixels. */
     static final int TILE_SIZE = 16;
 
-    /** Level size, in tiles. */
-    static final int COLS = 200;
+    /** Level height, in tiles. All levels share the same height. */
     static final int ROWS = 15;
 
-    /** Level size, in logical pixels. */
-    static final int WIDTH_PX = COLS * TILE_SIZE;
-    static final int HEIGHT_PX = ROWS * TILE_SIZE;
+    /** Row index of the surface the player stands on. */
+    static final int GROUND_ROW = 13;
+
+    /** First grid row covered by a layout's row strings. */
+    static final int FIRST_ROW = 4;
+
+    /**
+     * Widest level the tile buffer can hold. The immutable grid is rebuilt on every level
+     * load, so this only needs to cover the largest authored level plus a safety margin.
+     */
+    static final int MAX_COLS = 160;
 
     // ---------------------------------------------------------------- tiles --
 
     static final int T_EMPTY = 0;
     /** Ground / terrain. */
     static final int T_GROUND = 1;
-    /** Breakable-looking brick platform. */
+    /** Brick platform. */
     static final int T_BRICK = 2;
     /** Question block holding a coin. */
     static final int T_QUESTION = 3;
@@ -37,19 +46,79 @@ final class Level {
     static final int T_USED = 4;
     /** Green pipe body. */
     static final int T_PIPE = 5;
-    /** Flag pole, touches the goal. */
+    /** Flag pole: touching it clears the level. */
     static final int T_FLAG = 6;
+    /** A fixed decorative coin placed by the layout. */
+    static final int T_COIN = 7;
 
-    /** Row index of the surface the player stands on. */
-    static final int GROUND_ROW = 13;
+    private static final char C_EMPTY = '.';
+    private static final char C_GROUND = 'X';
+    private static final char C_BRICK = 'B';
+    private static final char C_QUESTION = '?';
+    private static final char C_PIPE = 'P';
+    private static final char C_FLAG = 'F';
+    private static final char C_COIN = 'o';
 
-    private static final int[][] LAYOUT = buildLayout();
-    private static final int[][] RESET_LAYOUT = copy(LAYOUT);
+    // --------------------------------------------------------------- active --
 
-    /** Restores the level to its original state, undoing used question blocks. */
-    static void reload() {
-        for (int r = 0; r < ROWS; r++) {
-            System.arraycopy(RESET_LAYOUT[r], 0, LAYOUT[r], 0, COLS);
+    private static Level current;
+
+    private final int[][] grid;
+    private final int cols;
+    private final int widthPx;
+    private final String name;
+    /** Restored on every restart so used question blocks and collected coins come back. */
+    private final int[][] resetGrid;
+
+    private Level(String name, int[][] grid, int cols) {
+        this.name = name;
+        this.grid = grid;
+        this.cols = cols;
+        this.widthPx = cols * TILE_SIZE;
+        this.resetGrid = copy(grid);
+    }
+
+    /** Builds a level from its layout rows and installs it as the active level. */
+    static Level create(String name, String[] rows) {
+        int cols = MAX_COLS;
+        for (String row : rows) {
+            cols = Math.min(cols, row.length());
+        }
+        if (cols <= 0) {
+            throw new IllegalArgumentException("level '" + name + "' has no layout rows");
+        }
+
+        int[][] grid = new int[ROWS][cols];
+        for (int i = 0; i < rows.length; i++) {
+            int r = FIRST_ROW + i;
+            if (r >= ROWS) {
+                break;
+            }
+            String row = rows[i];
+            for (int c = 0; c < cols; c++) {
+                grid[r][c] = tileFor(row.charAt(c));
+            }
+        }
+        return new Level(name, grid, cols);
+    }
+
+    private static int tileFor(char ch) {
+        switch (ch) {
+            case C_GROUND:
+                return T_GROUND;
+            case C_BRICK:
+                return T_BRICK;
+            case C_QUESTION:
+                return T_QUESTION;
+            case C_PIPE:
+                return T_PIPE;
+            case C_FLAG:
+                return T_FLAG;
+            case C_COIN:
+                return T_COIN;
+            case C_EMPTY:
+            default:
+                return T_EMPTY;
         }
     }
 
@@ -61,110 +130,76 @@ final class Level {
         return target;
     }
 
-    private static int[][] buildLayout() {
-        int[][] map = new int[ROWS][COLS];
-
-        // Solid ground across the whole level, two rows deep.
-        for (int x = 0; x < COLS; x++) {
-            map[GROUND_ROW][x] = T_GROUND;
-            map[GROUND_ROW + 1][x] = T_GROUND;
-        }
-
-        // Floating brick and question block rows.
-        for (int i = 0; i < 8; i++) {
-            map[9][28 + i] = (i == 2 || i == 5) ? T_QUESTION : T_BRICK;
-        }
-        for (int i = 0; i < 5; i++) {
-            map[6][30 + i] = T_BRICK;
-        }
-        map[6][32] = T_QUESTION;
-
-        for (int i = 0; i < 4; i++) {
-            map[10][46 + i] = (i == 1) ? T_QUESTION : T_BRICK;
-        }
-        for (int i = 0; i < 6; i++) {
-            map[6][60 + i] = T_BRICK;
-        }
-        map[6][62] = T_QUESTION;
-        map[6][64] = T_QUESTION;
-
-        for (int i = 0; i < 5; i++) {
-            map[9][80 + i] = T_BRICK;
-        }
-        map[9][82] = T_QUESTION;
-
-        for (int i = 0; i < 7; i++) {
-            map[6][100 + i] = T_BRICK;
-        }
-        for (int i = 0; i < 3; i++) {
-            map[10][110 + i] = T_BRICK;
-        }
-        map[10][111] = T_QUESTION;
-
-        for (int i = 0; i < 4; i++) {
-            map[9][128 + i] = T_BRICK;
-        }
-        map[9][130] = T_QUESTION;
-
-        for (int i = 0; i < 6; i++) {
-            map[6][140 + i] = T_BRICK;
-        }
-        for (int i = 0; i < 3; i++) {
-            map[10][155 + i] = T_BRICK;
-        }
-
-        // Small terrain pyramids to jump on.
-        for (int step = 0; step < 3; step++) {
-            for (int y = GROUND_ROW - 1 - step; y <= GROUND_ROW - 1; y++) {
-                map[y][70 + step] = T_GROUND;
-            }
-            for (int y = GROUND_ROW - 1 - step; y <= GROUND_ROW - 1; y++) {
-                map[y][118 + (2 - step)] = T_GROUND;
-            }
-        }
-
-        // Pipes.
-        addPipe(map, 40, 2);
-        addPipe(map, 92, 3);
-        addPipe(map, 165, 2);
-
-        // Flag pole near the end of the level.
-        for (int y = 4; y <= GROUND_ROW - 1; y++) {
-            map[y][COLS - 8] = T_FLAG;
-        }
-
-        // Make sure the flag base and the last tiles stay walkable.
-        for (int y = 4; y <= GROUND_ROW - 1; y++) {
-            if (map[y][COLS - 7] == T_GROUND) {
-                map[y][COLS - 7] = T_EMPTY;
-            }
-        }
-        return map;
+    /** Installs the level that the static tile accessors resolve against. */
+    static void bootstrap(Level level) {
+        current = level;
     }
 
-    private static void addPipe(int[][] map, int col, int height) {
-        for (int y = GROUND_ROW - height; y <= GROUND_ROW - 1; y++) {
-            map[y][col] = T_PIPE;
-            map[y][col + 1] = T_PIPE;
+    static Level current() {
+        return current;
+    }
+
+    /** Restores the level to its authored state, undoing used blocks and taken coins. */
+    static void reload() {
+        if (current != null) {
+            current.restore();
         }
+    }
+
+    private void restore() {
+        for (int r = 0; r < ROWS; r++) {
+            System.arraycopy(resetGrid[r], 0, grid[r], 0, cols);
+        }
+    }
+
+    // ------------------------------------------------------------ accessors --
+
+    String getName() {
+        return name;
+    }
+
+    int getCols() {
+        return cols;
+    }
+
+    int getWidthPx() {
+        return widthPx;
+    }
+
+    /** @return the active level's column count */
+    static int cols() {
+        return current == null ? 0 : current.cols;
+    }
+
+    /** @return the active level's width in logical pixels */
+    static int widthPx() {
+        return current == null ? 0 : current.widthPx;
+    }
+
+    /** @return the level height in logical pixels (identical for every level) */
+    static int heightPx() {
+        return ROWS * TILE_SIZE;
     }
 
     /** @return the tile id at the given tile coordinates, or a solid wall outside the level. */
     static int tileAt(int col, int row) {
-        if (col < 0 || col >= COLS) {
+        if (current == null) {
+            return T_EMPTY;
+        }
+        if (col < 0 || col >= current.cols) {
             return T_GROUND; // Invisible walls keep the player inside the level.
         }
         if (row < 0 || row >= ROWS) {
             return T_EMPTY; // Open sky above, bottomless below.
         }
-        return LAYOUT[row][col];
+        return current.grid[row][col];
     }
 
     static void setTile(int col, int row, int tile) {
-        if (col < 0 || col >= COLS || row < 0 || row >= ROWS) {
+        if (current == null || col < 0 || col >= current.cols || row < 0 || row >= ROWS) {
             return;
         }
-        LAYOUT[row][col] = tile;
+        current.grid[row][col] = tile;
     }
 
     /** @return true when the tile blocks movement. */

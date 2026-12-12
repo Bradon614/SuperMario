@@ -103,6 +103,10 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private int bestScore;
     private boolean newBestScore;
+    /** Index of the level currently loaded, into {@link LevelSet}. */
+    private int levelIndex;
+    /** How many stages have been completed in the current run. */
+    private int levelsCleared;
     /** Deaths seen so far, used to snap the camera back when the player respawns. */
     private int lastDeathCount;
 
@@ -148,6 +152,8 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         overlayPaint.setColor(COLOR_OVERLAY);
 
         bestScore = loadBestScore();
+        // Load level 1 so the title screen shows a real level behind the menu.
+        Level.bootstrap(LevelSet.create(0));
         buildEntities();
     }
 
@@ -187,46 +193,6 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // -------------------------------------------------------------- level setup --
 
-    private void buildEntities() {
-        goombas.clear();
-        coins.clear();
-        floatingTexts.clear();
-
-        addGoomba(22);
-        addGoomba(34);
-        addGoomba(56);
-        addGoomba(75);
-        addGoomba(86);
-        addGoomba(104);
-        addGoomba(122);
-        addGoomba(134);
-        addGoomba(150);
-        addGoomba(172);
-        addGoomba(188);
-
-        // Coins above the ground, arranged in short arcs.
-        for (int i = 0; i < 5; i++) {
-            addCoin(26 + i * 1.5f, GROUND_SURFACE_Y - 2.6f * Level.TILE_SIZE);
-        }
-        for (int i = 0; i < 6; i++) {
-            addCoin(48 + i * 1.5f, GROUND_SURFACE_Y - 3.4f * Level.TILE_SIZE);
-        }
-        for (int i = 0; i < 6; i++) {
-            addCoin(80 + i * 1.5f, GROUND_SURFACE_Y - 2.9f * Level.TILE_SIZE);
-        }
-        for (int i = 0; i < 7; i++) {
-            addCoin(102 + i * 1.5f, GROUND_SURFACE_Y - 3.6f * Level.TILE_SIZE);
-        }
-        for (int i = 0; i < 5; i++) {
-            addCoin(130 + i * 1.5f, GROUND_SURFACE_Y - 2.8f * Level.TILE_SIZE);
-        }
-        for (int i = 0; i < 6; i++) {
-            addCoin(146 + i * 1.5f, GROUND_SURFACE_Y - 3.7f * Level.TILE_SIZE);
-        }
-        for (int i = 0; i < 4; i++) {
-            addCoin(176 + i * 1.5f, GROUND_SURFACE_Y - 4.6f * Level.TILE_SIZE);
-        }
-    }
 
     private void addGoomba(float tileX) {
         goombas.add(new Goomba(tileX * Level.TILE_SIZE, GROUND_SURFACE_Y));
@@ -236,12 +202,58 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         coins.add(new Coin(tileX * Level.TILE_SIZE, y));
     }
 
-    /** Rebuilds the level and every entity, and resets the score/lives/timer. */
-    private void restartLevel() {
-        Level.reload();
+    /** Rebuilds the entities of the active level from the authored layout. */
+    private void buildEntities() {
+        goombas.clear();
+        coins.clear();
+        floatingTexts.clear();
+
+        for (int col : LevelSet.enemies(levelIndex)) {
+            addGoomba(col);
+        }
+
+        // Coins are authored as (row, col) pairs in the layout.
+        int[] placements = LevelSet.coins(levelIndex);
+        for (int i = 0; i + 1 < placements.length; i += 2) {
+            int row = placements[i];
+            int col = placements[i + 1];
+            addCoin(col + 0.3f, row * Level.TILE_SIZE + 3f);
+        }
+    }
+
+
+    /** Loads a level by index and rebuilds its entities. Does not reset the player's score. */
+    private void loadLevel(int index) {
+        levelIndex = ((index % LevelSet.COUNT) + LevelSet.COUNT) % LevelSet.COUNT;
+        Level.bootstrap(LevelSet.create(levelIndex));
         buildEntities();
-        player.reset();
         camera.reset();
+    }
+
+    /** Starts a brand new run at level 1, resetting score, lives and coins. */
+    private void startNewGame() {
+        levelsCleared = 0;
+        loadLevel(0);
+        player.reset();
+        resetLevelState();
+    }
+
+    /** Advances to the next level, keeping score, lives and coins. */
+    private void advanceLevel() {
+        loadLevel(levelIndex + 1);
+        player.respawn();
+        resetLevelState();
+    }
+
+    /** Restarts the current level, keeping score, lives and coins. */
+    private void restartCurrentLevel() {
+        loadLevel(levelIndex);
+        player.respawn();
+        resetLevelState();
+    }
+
+    /** Re-arms the timer, inputs and state machine after a level (re)load. */
+    private void resetLevelState() {
         timeLeft = STARTING_TIME;
         timeAccumulator = 0f;
         stateTimer = 0f;
@@ -451,7 +463,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         int zone = zoneFor(x, y);
 
         if (gameState == STATE_MENU) {
-            restartLevel();
+            startNewGame();
             return;
         }
         if (gameState == STATE_GAME_OVER || gameState == STATE_VICTORY) {
@@ -526,7 +538,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void stepSimulation(float frameDeltaSeconds) {
         if (restartRequested) {
             restartRequested = false;
-            restartLevel();
+            startNewGame();
             return;
         }
 
@@ -560,9 +572,15 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 stateTimer += deltaSeconds;
                 player.addScore((int) (deltaSeconds * 250f));
                 if (stateTimer > 2.5f) {
-                    commitScore();
-                    gameState = STATE_VICTORY;
-                    stateTimer = 0f;
+                    levelsCleared++;
+                    if (levelsCleared >= LevelSet.COUNT) {
+                        // Every stage finished: this is a completed run.
+                        commitScore();
+                        gameState = STATE_VICTORY;
+                        stateTimer = 0f;
+                    } else {
+                        advanceLevel();
+                    }
                 }
                 return;
             default:
@@ -825,6 +843,13 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 fillPaint.setColor(Color.rgb(232, 60, 60));
                 canvas.drawRect(x + 9f, y + 2f, x + 15f, y + 8f, fillPaint);
                 break;
+            case Level.T_COIN:
+                // A static coin standing on the ground, drawn like the spinning ones.
+                fillPaint.setColor(COLOR_COIN);
+                canvas.drawRect(x + 4f, y + 3f, x + 12f, y + 13f, fillPaint);
+                fillPaint.setColor(COLOR_COIN_DARK);
+                canvas.drawRect(x + 7f, y + 5f, x + 9f, y + 11f, fillPaint);
+                break;
             default:
                 break;
         }
@@ -979,12 +1004,21 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         String coins = "COINS " + player.getCoins();
         String lives = "LIVES " + Math.max(0, player.getLives());
         String time = "TIME " + timeLeft;
+        String level = LevelSet.NAMES[levelIndex];
 
         // LIVES sits left of centre and TIME right-aligned short of the pause button, so the
         // three HUD groups never collide with each other or with the pause control.
         drawTextShadowed(canvas, score, 12f, 12f, Paint.Align.LEFT);
 
         drawTextShadowed(canvas, coins, 12f, 24f, Paint.Align.LEFT);
+
+        // Current stage, e.g. "1-2", tucked under the timer.
+        textPaint.setTextSize(8f);
+        shadowPaint.setTextSize(8f);
+        drawTextShadowed(canvas, level, VIEW_WIDTH - PAUSE_BTN_SIZE - PAUSE_BTN_MARGIN * 3f, 24f,
+                Paint.Align.RIGHT);
+        textPaint.setTextSize(9f);
+        shadowPaint.setTextSize(9f);
 
         drawTextShadowed(canvas, lives, VIEW_WIDTH * 0.45f, 12f, Paint.Align.CENTER);
 
