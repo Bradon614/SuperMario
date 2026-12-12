@@ -41,6 +41,11 @@ final class Player {
     private boolean invulnerable;
     private float invulnerableTimer;
 
+    /** Set while the player is rising, so a jump cannot be re-triggered on the way up. */
+    private boolean jumpInProgress;
+    /** Bumped on every death, so the view can react (snap the camera back, etc). */
+    private int deathCount;
+
     private int lives = 3;
     private int coins;
     private int score;
@@ -73,6 +78,8 @@ final class Player {
         animTimer = 0f;
         invulnerable = true;
         invulnerableTimer = INVULNERABLE_TIME;
+        jumpInProgress = false;
+        deathCount = 0;
         teleport(START_X, START_Y);
     }
 
@@ -111,19 +118,32 @@ final class Player {
             velocityY = MAX_FALL_SPEED;
         }
 
-        // ----------------------------------------------------------- moving --
+        // ---------------------------------------------------------- moving ---
+        // Horizontal: move, and when blocked snap flush against the tile edge. Snapping
+        // (rather than only zeroing the velocity) is what prevents the player from
+        // becoming wedged inside a wall when a large step would overshoot it.
         float nextX = x + velocityX;
         if (Level.isSolidAt(nextX, y, nextX + WIDTH, y + HEIGHT)) {
+            if (velocityX > 0f) {
+                x = snapLeft(nextX, WIDTH) - WIDTH;
+            } else if (velocityX < 0f) {
+                x = snapRight(nextX);
+            }
             velocityX = 0f;
         } else {
             x = nextX;
         }
 
+        // Vertical: move, snap onto the floor or up against a ceiling, and record contact.
         onGround = false;
         float nextY = y + velocityY;
         if (Level.isSolidAt(x, nextY, x + WIDTH, nextY + HEIGHT)) {
             if (velocityY > 0f) {
+                y = snapTop(nextY, HEIGHT) - HEIGHT;
                 onGround = true;
+                jumpInProgress = false;
+            } else if (velocityY < 0f) {
+                y = snapBottom(nextY);
             }
             velocityY = 0f;
         } else {
@@ -139,20 +159,66 @@ final class Player {
         }
     }
 
-    /** Starts a jump when the player is standing on solid ground. */
+    /**
+     * Starts a jump when the player is standing on solid ground.
+     *
+     * <p>Must only be called on the press edge of the jump control: the caller is responsible
+     * for not re-calling it while the button is held, and for clearing
+     * {@link #jumpInProgress} via {@link #releaseJump()} when the button is let go.</p>
+     *
+     * @return true when the jump actually started
+     */
     boolean tryJump() {
-        if (onGround) {
+        if (onGround && !jumpInProgress) {
             velocityY = JUMP_VELOCITY;
             onGround = false;
+            jumpInProgress = true;
             return true;
         }
         return false;
+    }
+
+    /** Re-arms the jump control; called when the jump button is released. */
+    void releaseJump() {
+        jumpInProgress = false;
     }
 
     /** Small upward impulse used after stomping an enemy. */
     void bounce() {
         velocityY = BOUNCE_VELOCITY;
         onGround = false;
+    }
+
+    // ------------------------------------------------------- snap helpers ----
+
+    private static final float FLOOR_EPSILON = 0.01f;
+
+    /**
+     * Snaps the player flush against the left side of the tile it would have entered.
+     *
+     * @return the corrected left edge of the player
+     */
+    private static float snapLeft(float nextLeft, float w) {
+        int col = (int) Math.floor((nextLeft + w - FLOOR_EPSILON) / Level.TILE_SIZE);
+        return col * Level.TILE_SIZE - w;
+    }
+
+    /** Snaps the player flush against the right side of the tile it would have entered. */
+    private static float snapRight(float nextLeft) {
+        int col = (int) Math.floor(nextLeft / Level.TILE_SIZE);
+        return (col + 1) * Level.TILE_SIZE;
+    }
+
+    /** Snaps the player onto the top edge of the tile it would have sunk into. */
+    private static float snapTop(float nextTop, float h) {
+        int row = (int) Math.floor((nextTop + h - FLOOR_EPSILON) / Level.TILE_SIZE);
+        return row * Level.TILE_SIZE - h;
+    }
+
+    /** Snaps the player's head against the bottom edge of the tile it would have entered. */
+    private static float snapBottom(float nextTop) {
+        int row = (int) Math.floor(nextTop / Level.TILE_SIZE);
+        return (row + 1) * Level.TILE_SIZE;
     }
 
     void collectCoin() {
@@ -176,11 +242,23 @@ final class Player {
         teleport(START_X, START_Y);
     }
 
-    /** Costs one life and grants the temporary invulnerability window. */
+    /**
+     * Costs one life and grants the temporary invulnerability window.
+     *
+     * <p>Does not move the player. The caller decides whether to respawn at the start
+     * (a hit) or simply reset the stage timer (running out of time).</p>
+     */
     void loseLife() {
         lives--;
         invulnerable = true;
         invulnerableTimer = INVULNERABLE_TIME;
+        jumpInProgress = false;
+        deathCount++;
+    }
+
+    /** @return how many times the player has died, so the view can react to each death */
+    int getDeathCount() {
+        return deathCount;
     }
 
     /** Repositions the player, used on respawn or level restart. */
@@ -216,6 +294,10 @@ final class Player {
 
     float getVelocityY() {
         return velocityY;
+    }
+
+    float getVelocityX() {
+        return velocityX;
     }
 
     boolean isOnGround() {
