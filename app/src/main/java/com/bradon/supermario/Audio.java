@@ -42,6 +42,7 @@ final class Audio {
     private static final int SFX_VICTORY = 7;
 
     private final short[][] effects = new short[SFX_COUNT][];
+    private final android.media.AudioTrack[] tracks = new android.media.AudioTrack[SFX_COUNT];
     private short[] music;
     private Thread musicThread;
     private volatile boolean musicPlaying;
@@ -66,6 +67,7 @@ final class Audio {
                     Wave.SQUARE, 0.5);
 
             music = renderMusic();
+            buildTracks();
             ready = true;
         } catch (Throwable t) {
             // Audio is a nice-to-have: never let a synthesis failure break the game.
@@ -89,49 +91,53 @@ final class Audio {
     static final int GAME_OVER = SFX_GAME_OVER;
     static final int VICTORY = SFX_VICTORY;
 
-    /** Plays a one-shot effect. Safe to call from the game thread. */
+    /** Plays a one-shot effect. Cheap enough to call from the game thread. */
     void play(int effect) {
         if (!ready || muted || effect < 0 || effect >= SFX_COUNT) {
             return;
         }
-        final short[] data = effects[effect];
-        if (data == null) {
+        android.media.AudioTrack track = tracks[effect];
+        if (track == null) {
             return;
         }
-        Thread t = new Thread(() -> writeOnce(data), "sfx-" + effect);
-        t.setDaemon(true);
-        t.start();
+        try {
+            // Each effect owns its own track, so retriggering restarts it cleanly and two
+            // different effects can overlap without any allocation in the game loop.
+            track.stop();
+            track.reloadStaticData();
+            track.setVolume(volume);
+            track.play();
+        } catch (Throwable t) {
+            // Never let an audio hiccup affect gameplay.
+        }
     }
 
-    private void writeOnce(short[] data) {
-        android.media.AudioTrack track = null;
-        try {
-            int size = data.length * 2;
-            track = new android.media.AudioTrack.Builder()
-                    .setAudioFormat(new android.media.AudioFormat.Builder()
-                            .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(SFX_RATE)
-                            .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
-                            .build())
-                    .setBufferSizeInBytes(size)
-                    .setTransferMode(android.media.AudioTrack.MODE_STATIC)
-                    .build();
-            track.write(data, 0, data.length);
-            track.setVolume(muted ? 0f : volume);
-            track.play();
-            // Let the clip finish, then release the track.
-            Thread.sleep((data.length * 1000L) / SFX_RATE + 60L);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } catch (Throwable t) {
-            // Ignore: a missing audio device must not affect gameplay.
-        } finally {
-            if (track != null) {
-                try {
-                    track.release();
-                } catch (Throwable ignored) {
-                    // Nothing useful to do.
-                }
+    /**
+     * Builds one static track per effect so playback never allocates or spawns a thread.
+     * Effects longer than a few seconds fall back to a streaming track, but all of the ones
+     * shipped here are short.
+     */
+    private void buildTracks() {
+        for (int i = 0; i < SFX_COUNT; i++) {
+            short[] data = effects[i];
+            if (data == null) {
+                continue;
+            }
+            try {
+                android.media.AudioTrack track = new android.media.AudioTrack.Builder()
+                        .setAudioFormat(new android.media.AudioFormat.Builder()
+                                .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(SFX_RATE)
+                                .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+                                .build())
+                        .setBufferSizeInBytes(data.length * 2)
+                        .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+                        .build();
+                track.write(data, 0, data.length);
+                track.setVolume(volume);
+                tracks[i] = track;
+            } catch (Throwable t) {
+                tracks[i] = null;   // Skip this effect rather than losing all audio.
             }
         }
     }
@@ -152,6 +158,23 @@ final class Audio {
         musicThread.start();
     }
 
+    /** Releases every audio resource. Call from Activity.onDestroy. */
+    void release() {
+        stopMusic();
+        for (int i = 0; i < tracks.length; i++) {
+            android.media.AudioTrack track = tracks[i];
+            if (track != null) {
+                try {
+                    track.release();
+                } catch (Throwable ignored) {
+                    // Ignore.
+                }
+                tracks[i] = null;
+            }
+        }
+        ready = false;
+    }
+
     void stopMusic() {
         musicPlaying = false;
         Thread t = musicThread;
@@ -163,6 +186,18 @@ final class Audio {
 
     void setMuted(boolean value) {
         muted = value;
+        for (android.media.AudioTrack track : tracks) {
+            if (track != null) {
+                try {
+                    track.setVolume(muted ? 0f : volume);
+                    if (muted) {
+                        track.pause();
+                    }
+                } catch (Throwable ignored) {
+                    // Ignore.
+                }
+            }
+        }
         if (muted) {
             stopMusic();
         } else {

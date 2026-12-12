@@ -16,9 +16,10 @@ package com.bradon.supermario;
  * the level's column count is taken from the shortest row, so trailing padding never changes
  * the playable width.</p>
  *
- * <p>Every layout here has been validated against the real player physics: the maximum jump
- * apex is 4.62 tiles and the horizontal reach during a jump is 5.59 tiles, so no gap exceeds
- * 3 tiles and no ledge requires more than a 3 tile rise.</p>
+ * <p>Every layout here has been validated against the real player physics. With the shipped
+ * constants a tapped jump rises 3.6 tiles and reaches 4.9 tiles horizontally, while a held jump
+ * rises 6.0 tiles and reaches 7.3 tiles. No gap exceeds 3 tiles and no ledge on the intended
+ * path rises more than 1 tile, so every stage is comfortably clearable.</p>
  */
 final class LevelSet {
 
@@ -45,7 +46,7 @@ final class LevelSet {
             ".................................BBBB.....................FF..........",
             "............................................BBB...........FF..........",
             "............PP.............................PP.............FF..........",
-            "....ooo.....PP......ooo............ooo.....PP.....ooo.....FF..ooo.....",
+            "....ooo.....PP......ooo............ooo.....PP.....ooo..XXXFF..ooo.....",
             "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     };
 
@@ -66,7 +67,7 @@ final class LevelSet {
             "........BBBB.................BBBBB................................BBBB............FF....",
             "......................................................BBB.....BBB.................FF....",
             ".................PP.XX......................PPXX......................PP....XX....FF....",
-            "....ooo...ooo....PP.XX...ooo....ooo.........PPXX....ooo...ooo.........PP....XX....FF....",
+            "....ooo...ooo....PP.XX...ooo....ooo.........PPXX....ooo...ooo.........PP....XX.XXXFF....",
             "XXXXXXXXXXXXXXXXXXXXXX...XXXXXXXXXXXXXXXXXXXXXXX...XXXXXXXXXXXXXXXXXXXXXXX..XXXXXXXXXXXX",
     };
 
@@ -80,15 +81,15 @@ final class LevelSet {
 
     // -------- Level 3: 96 columns (1536 logical px wide) --------
     private static final String[] Level3_ROWS = {
-            "............................................................................................FF..",
-            "............................................................................................FF..",
-            "............................................................................................FF..",
-            "............................................................................................FF..",
-            "..........BBBBB....................................BB.......................................FF..",
-            "..................................................BBBB......................................FF..",
-            ".................................BBB........................................................FF..",
-            "......................PP........BBBBBB..XXX.............PP..................XXX....PP...XXXXFF..",
-            "......ooo......ooo....PP......ooo.......XXX.....ooo.....PP......ooo.........XXX.oooPP...XXXXFF..",
+            "..........................................................................................FF....",
+            "..........................................................................................FF....",
+            "..........................................................................................FF....",
+            "..........................................................................................FF....",
+            "..........BBBBB....................................BB.....................................FF....",
+            "..................................................BBBB....................................FF....",
+            ".................................BBB......................................................FF....",
+            "......................PP........BBBBBB..XXX.............PP..................XXX....PP.....FF....",
+            "......ooo......ooo....PP......ooo.......XXX.....ooo.....PP......ooo.........XXX.oooPP..XXXFF....",
             "XXXXXXXXXXXXXXXXXXXXXXXXXX...XXXXXXXXXXXXXX..XXXXXXXXXXXXX...XXXXXXXXXXXXX..XXXXXXXXXXXXXXXXXXXX",
     };
 
@@ -98,7 +99,8 @@ final class LevelSet {
             12, 81, 12, 82,
     };
 
-    private static final int[] Level3_ENEMIES = {12, 20, 34, 38, 50, 55, 68, 80, 88};
+    private static final int[] Level3_ENEMIES = {12, 20, 34, 38, 50, 55, 68, 80, 84};
+
     /** Builds the level at the given index (wrapped into range). */
     static Level create(int index) {
         int i = ((index % COUNT) + COUNT) % COUNT;

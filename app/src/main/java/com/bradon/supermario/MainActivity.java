@@ -105,6 +105,14 @@ public class MainActivity extends Activity {
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
 
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (audio != null) {
+            audio.release();
+        }
+    }
+
     /**
      * BACK pauses an in-progress game instead of dropping straight to the launcher, so a
      * mistimed press does not end the run. Pressing BACK again while paused leaves the game.
