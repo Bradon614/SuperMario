@@ -37,7 +37,7 @@ tile-based collision, a scrolling camera and touch controls are assembled on And
 | Java compilation | ✅ No errors, no warnings |
 | Artifact verified | ✅ `aapt2 dump badging` reports package `com.bradon.supermario`, compileSdk 36, minSdk 24, launchable `MainActivity` |
 | Verified by fresh clone | ✅ A clean `git clone` of this repository builds with no `local.properties` when `ANDROID_HOME` is set |
-| Run on a device/emulator | ⚠️ **Not yet verified** — no emulator or device was available in the environment used to prepare this project |
+| Run on a real device | ✅ **Verified** on a Samsung Galaxy Note 20 Ultra (SM-N981U1, Android 13 / API 33) — launches, renders, and plays |
 
 The build is known-good; the *runtime behaviour on real hardware has not been validated yet*. The
 gameplay code has not been exercised on a device, so treat the first run as a smoke test.
@@ -64,10 +64,16 @@ gameplay code has not been exercised on a device, so treat the first run as a sm
 | Lives | 3 lives, respawn on death, temporary invulnerability with a blinking sprite |
 | Stage timer | 300-unit countdown; running out costs a life and resets the timer |
 | Level goal | Flag pole near the end of the stage triggers the level clear bonus |
-| Game states | Title/menu, playing, level clear and game over screens with restart |
-| Safe lifecycle handling | Render thread parks on `onPause` and shuts down cleanly on surface destruction |
+| Game states | Title/menu, playing, paused, level clear, victory and game over, each with its own overlay |
+| Safe lifecycle handling | Render thread parks on `onPause`, resumes on `onPostResume`, and shuts down cleanly on surface destruction |
 | Landscape full screen | Locked landscape, immersive system-bar hiding, screen kept awake |
 | Generated launcher icon | Adaptive vector icon plus a legacy fallback, no binary assets in the repo |
+| Pause and resume | On-screen pause button plus hardware BACK; freezes the simulation and shows a pause menu |
+| Restart | Tap on the game-over / victory screens to start a fresh run |
+| Best score persistence | Highest score saved with `SharedPreferences` and shown on the menu and result screens |
+| Victory screen | Reaching the flag clears the stage, awards a time bonus and shows a `YOU WIN!` summary |
+| Frame-rate independent physics | Fixed 1/60 s timestep accumulator, so 60 Hz and 120 Hz panels play identically |
+| Tile-edge collision snapping | The player is snapped flush to tile edges, which removes the stuck-in-wall failure mode |
 
 ### In development
 
@@ -86,7 +92,7 @@ gameplay code has not been exercised on a device, so treat the first run as a sm
 - Parallax scrolling backgrounds and animated scenery
 - Sprite-sheet based animation replacing the procedural drawing where it helps
 - Persistent high scores and settings
-- Pause menu and an options screen (control layout, audio toggles)
+- Options screen (control layout and sensitivity, audio toggles)
 - External gamepad support
 - Additional game modes (time attack, endless)
 
@@ -168,10 +174,10 @@ SuperMario/
 | [`GameView`](app/src/main/java/com/bradon/supermario/GameView.java) | The heart of the game: owns the render thread, the game state machine, the entity lists, the update step, all rendering and all touch input. Sets up the letterbox transform between device pixels and the logical viewport. |
 | [`GameThread`](app/src/main/java/com/bradon/supermario/GameView.java) | Inner `Thread` of `GameView`. Loops update → draw → pace to ~60 FPS, parks itself when the game is paused and exits cleanly when the surface is destroyed. |
 | [`Level`](app/src/main/java/com/bradon/supermario/Level.java) | Holds the tile grid (200 × 15 tiles of 16 px) and the tile constants. Provides the layout builder, `tileAt` / `setTile` accessors, solidity queries and `reload()` to restore the pristine layout. |
-| [`Player`](app/src/main/java/com/bradon/supermario/Player.java) | The player character. Applies input to velocity, integrates gravity with variable jump height, resolves axis-separated collisions against `Level`, and tracks lives, coins, score and the post-hit invulnerability window. |
+| [`Player`](app/src/main/java/com/bradon/supermario/Player.java) | The player character. Applies input to velocity, integrates gravity with variable jump height, resolves axis-separated collisions against `Level` with tile-edge snapping, and tracks lives, coins, score, the post-hit invulnerability window and the jump edge trigger. |
 | [`Goomba`](app/src/main/java/com/bradon/supermario/Goomba.java) | The walker enemy. Patrols, reverses at walls, falls under gravity, and resolves its collision with the player as either a stomp (defeated, player bounces) or a hit (player loses a life). |
 | [`Coin`](app/src/main/java/com/bradon/supermario/Coin.java) | A spinning collectible. Bobs with a sine offset and disappears when it overlaps the player. |
-| [`Camera`](app/src/main/java/com/bradon/supermario/Camera.java) | The horizontal follow camera. Tracks the player, clamps to `[0, levelWidth − viewportWidth]` and refuses to scroll backwards. |
+| [`Camera`](app/src/main/java/com/bradon/supermario/Camera.java) | The horizontal follow camera. Tracks the player in both directions and clamps to `[0, levelWidth − viewportWidth]`. It deliberately does not latch forwards, so it stays with the player after a respawn. |
 | [`FloatingText`](app/src/main/java/com/bradon/supermario/FloatingText.java) | A short-lived `+200` style score label that rises and fades after a reward. |
 
 ### Coordinate spaces
@@ -189,8 +195,9 @@ or aspect ratio without a single density-dependent constant.
 GameThread.run():
     while (running):
         if paused: park until notified
-        delta = clamp(nanotime since last frame, max 1/30 s)
-        updateWorld(delta)      // input, physics, collisions, enemies, timer, camera
+        delta = clamp(nanotime since last frame)
+        stepSimulation(delta)   // consumes delta in fixed 1/60 s steps (inputs, physics,
+                                // collisions, enemies, timer, camera) cap 5 steps/frame
         updateFloatingTexts(delta)
         canvas = holder.lockCanvas()
         drawFrame(canvas)       // sky, tiles, coins, enemies, player, HUD, controls, overlay

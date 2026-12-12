@@ -30,6 +30,17 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     static final int STATE_PLAYING = 1;
     static final int STATE_GAME_OVER = 2;
     static final int STATE_LEVEL_CLEAR = 3;
+    static final int STATE_PAUSED = 4;
+    static final int STATE_VICTORY = 5;
+
+    /** Highest score seen on this device, persisted across launches. */
+    private static final String PREFS_NAME = "supermario";
+    private static final String PREF_BEST_SCORE = "bestScore";
+
+    /** Fixed simulation step. Physics constants are tuned for exactly this step. */
+    private static final float FIXED_STEP = 1f / 60f;
+    /** Guards against a long stall turning into a burst of catch-up updates. */
+    private static final int MAX_STEPS_PER_FRAME = 5;
 
     // Logical viewport. The world is intentionally wider than it is tall.
     static final int VIEW_WIDTH = 320;
@@ -80,23 +91,31 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private final Matrix canvasMatrix = new Matrix();
 
     private int gameState = STATE_MENU;
+    /** True while the activity is not visible; freezes the loop without showing a menu. */
     private boolean paused;
+    /** True when the player explicitly paused, which draws the pause menu. */
+    private boolean userPaused;
     private float stateTimer;
     private int timeLeft = STARTING_TIME;
     private float timeAccumulator;
     private long lastFrameNanos;
+    private float stepAccumulator;
+
+    private int bestScore;
+    private boolean newBestScore;
+    /** Deaths seen so far, used to snap the camera back when the player respawns. */
+    private int lastDeathCount;
 
     private Player player;
     private Camera camera;
     private final List<Goomba> goombas = new ArrayList<>();
     private final List<Coin> coins = new ArrayList<>();
     private final List<FloatingText> floatingTexts = new ArrayList<>();
-    private final List<Goomba> enemyTemplates = new ArrayList<>();
-    private final List<Coin> coinTemplates = new ArrayList<>();
 
     private boolean inputLeft;
     private boolean inputRight;
     private boolean inputJump;
+    private boolean jumpReleased = true;
     private boolean restartRequested;
 
     GameView(Context context) {
@@ -113,7 +132,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         textPaint.setAntiAlias(true);
         textPaint.setFakeBoldText(true);
 
-        shadowPaint.setAntiAlias(true);
+        shadowPaint.setAntiAlias(false);
         shadowPaint.setFakeBoldText(true);
         shadowPaint.setColor(COLOR_HUD_SHADOW);
 
@@ -128,7 +147,42 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         overlayPaint.setColor(COLOR_OVERLAY);
 
+        bestScore = loadBestScore();
         buildEntities();
+    }
+
+    // ---------------------------------------------------------- persistence --
+
+    private int loadBestScore() {
+        try {
+            return getContext()
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getInt(PREF_BEST_SCORE, 0);
+        } catch (RuntimeException e) {
+            // Never let a storage problem stop the game from starting.
+            return 0;
+        }
+    }
+
+    private void persistBestScore() {
+        try {
+            getContext()
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(PREF_BEST_SCORE, bestScore)
+                    .apply();
+        } catch (RuntimeException e) {
+            // Ignore: an unwritable preference is not worth interrupting play for.
+        }
+    }
+
+    /** Records the finished run against the persisted best score. */
+    private void commitScore() {
+        if (player.getScore() > bestScore) {
+            bestScore = player.getScore();
+            newBestScore = true;
+            persistBestScore();
+        }
     }
 
     // -------------------------------------------------------------- level setup --
@@ -136,21 +190,19 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void buildEntities() {
         goombas.clear();
         coins.clear();
-        enemyTemplates.clear();
-        coinTemplates.clear();
         floatingTexts.clear();
 
-        addGoomba(22, GROUND_SURFACE_Y);
-        addGoomba(34, GROUND_SURFACE_Y);
-        addGoomba(56, GROUND_SURFACE_Y);
-        addGoomba(75, GROUND_SURFACE_Y);
-        addGoomba(86, GROUND_SURFACE_Y);
-        addGoomba(104, GROUND_SURFACE_Y);
-        addGoomba(122, GROUND_SURFACE_Y);
-        addGoomba(134, GROUND_SURFACE_Y);
-        addGoomba(150, GROUND_SURFACE_Y);
-        addGoomba(172, GROUND_SURFACE_Y);
-        addGoomba(188, GROUND_SURFACE_Y);
+        addGoomba(22);
+        addGoomba(34);
+        addGoomba(56);
+        addGoomba(75);
+        addGoomba(86);
+        addGoomba(104);
+        addGoomba(122);
+        addGoomba(134);
+        addGoomba(150);
+        addGoomba(172);
+        addGoomba(188);
 
         // Coins above the ground, arranged in short arcs.
         for (int i = 0; i < 5; i++) {
@@ -176,18 +228,15 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
     }
 
-    private void addGoomba(float tileX, float groundY) {
-        Goomba goomba = new Goomba(tileX * Level.TILE_SIZE, groundY);
-        enemyTemplates.add(goomba);
-        goombas.add(goomba);
+    private void addGoomba(float tileX) {
+        goombas.add(new Goomba(tileX * Level.TILE_SIZE, GROUND_SURFACE_Y));
     }
 
     private void addCoin(float tileX, float y) {
-        Coin coin = new Coin(tileX * Level.TILE_SIZE, y);
-        coinTemplates.add(coin);
-        coins.add(coin);
+        coins.add(new Coin(tileX * Level.TILE_SIZE, y));
     }
 
+    /** Rebuilds the level and every entity, and resets the score/lives/timer. */
     private void restartLevel() {
         Level.reload();
         buildEntities();
@@ -199,6 +248,8 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         inputLeft = false;
         inputRight = false;
         inputJump = false;
+        jumpReleased = true;
+        lastDeathCount = player.getDeathCount();
         gameState = STATE_PLAYING;
     }
 
@@ -260,6 +311,56 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // ------------------------------------------------------------------ input --
 
+    /** Geometry of the pause button, in logical pixels. */
+    private static final float PAUSE_BTN_SIZE = 20f;
+    private static final float PAUSE_BTN_MARGIN = 6f;
+
+    /** @return true when the given logical point is inside the pause button */
+    private boolean isPauseButtonHit(float logicalX, float logicalY) {
+        return logicalX >= VIEW_WIDTH - PAUSE_BTN_SIZE - PAUSE_BTN_MARGIN
+                && logicalX <= VIEW_WIDTH - PAUSE_BTN_MARGIN
+                && logicalY >= PAUSE_BTN_MARGIN
+                && logicalY <= PAUSE_BTN_MARGIN + PAUSE_BTN_SIZE;
+    }
+
+    /** Toggles the pause menu, only while a game is actually in progress or paused. */
+    private void togglePause() {
+        if (gameState == STATE_PLAYING) {
+            gameState = STATE_PAUSED;
+            userPaused = true;
+            inputLeft = false;
+            inputRight = false;
+            inputJump = false;
+            jumpReleased = true;
+        } else if (gameState == STATE_PAUSED) {
+            gameState = STATE_PLAYING;
+            userPaused = false;
+            stateTimer = 0f;
+            lastFrameNanos = 0L;
+            stepAccumulator = 0f;
+        }
+    }
+
+    /**
+     * Handles the hardware BACK button.
+     *
+     * @return true when the press was consumed by pausing or leaving the pause menu
+     */
+    boolean handleBackPressed() {
+        if (gameState == STATE_PLAYING) {
+            togglePause();
+            return true;
+        }
+        if (gameState == STATE_PAUSED) {
+            togglePause();
+            return true;
+        }
+        if (gameState == STATE_LEVEL_CLEAR) {
+            return true; // Swallow stray presses during the clear animation.
+        }
+        return false; // Menu, game over and victory fall through and exit the activity.
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
@@ -316,12 +417,18 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int ZONE_LEFT = 0;
     private static final int ZONE_RIGHT = 1;
     private static final int ZONE_JUMP = 2;
+    private static final int ZONE_PAUSE = 3;
 
     private int zoneFor(float x, float y) {
         float logicalX = toLogicalX(x);
         float logicalY = toLogicalY(y);
 
-        // Jump button: upper right quadrant reaches furthest.
+        // The pause button wins over everything else so it is always reachable.
+        if (isPauseButtonHit(logicalX, logicalY)) {
+            return ZONE_PAUSE;
+        }
+
+        // Jump button: a circle in the lower right corner.
         float jumpCx = VIEW_WIDTH - 42f;
         float jumpCy = VIEW_HEIGHT - 46f;
         float dx = logicalX - jumpCx;
@@ -347,13 +454,22 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             restartLevel();
             return;
         }
-        if (gameState == STATE_GAME_OVER) {
+        if (gameState == STATE_GAME_OVER || gameState == STATE_VICTORY) {
             if (stateTimer > 0.4f) {
                 restartRequested = true;
             }
             return;
         }
-        if (gameState == STATE_LEVEL_CLEAR) {
+
+        // Pause / resume button, and tapping the pause overlay to dismiss it.
+        if (zone == ZONE_PAUSE) {
+            togglePause();
+            return;
+        }
+        if (gameState == STATE_PAUSED) {
+            return; // Taps on the overlay are ignored; the pause button resumes the game.
+        }
+        if (gameState != STATE_PLAYING) {
             return;
         }
 
@@ -400,41 +516,82 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // ----------------------------------------------------------------- update --
 
-    private void updateWorld(float deltaSeconds) {
+    /**
+     * Advances the simulation with a fixed timestep.
+     *
+     * <p>Physics is integrated in fixed 1/60 s steps rather than by the raw frame delta, so the
+     * feel of the game is identical on 60 Hz and 120 Hz displays. Rendering still happens once
+     * per frame.</p>
+     */
+    private void stepSimulation(float frameDeltaSeconds) {
         if (restartRequested) {
             restartRequested = false;
             restartLevel();
             return;
         }
 
-        if (gameState == STATE_MENU) {
-            stateTimer += deltaSeconds;
-            return;
+        float delta = frameDeltaSeconds;
+        if (delta > MAX_STEPS_PER_FRAME * FIXED_STEP) {
+            // After a long stall (debugger, GC pause) drop the backlog instead of fast-forwarding.
+            delta = MAX_STEPS_PER_FRAME * FIXED_STEP;
         }
+        stepAccumulator += delta;
 
-        if (gameState == STATE_GAME_OVER) {
-            stateTimer += deltaSeconds;
-            return;
+        int steps = 0;
+        while (stepAccumulator >= FIXED_STEP && steps < MAX_STEPS_PER_FRAME) {
+            stepAccumulator -= FIXED_STEP;
+            steps++;
+            updateWorld(FIXED_STEP);
         }
+        if (steps == MAX_STEPS_PER_FRAME) {
+            stepAccumulator = 0f;
+        }
+    }
 
-        if (gameState == STATE_LEVEL_CLEAR) {
-            stateTimer += deltaSeconds;
-            player.addScore((int) (deltaSeconds * 250f));
-            if (stateTimer > 2.5f) {
-                gameState = STATE_GAME_OVER;
-                stateTimer = 0f;
-            }
-            return;
+    private void updateWorld(float deltaSeconds) {
+        switch (gameState) {
+            case STATE_MENU:
+            case STATE_GAME_OVER:
+            case STATE_VICTORY:
+            case STATE_PAUSED:
+                stateTimer += deltaSeconds;
+                return;
+            case STATE_LEVEL_CLEAR:
+                stateTimer += deltaSeconds;
+                player.addScore((int) (deltaSeconds * 250f));
+                if (stateTimer > 2.5f) {
+                    commitScore();
+                    gameState = STATE_VICTORY;
+                    stateTimer = 0f;
+                }
+                return;
+            default:
+                break;
         }
 
         // -------------------------------------------------------- playing --
-        if (inputJump && player.isOnGround()) {
-            player.tryJump();
+        // Jump uses an edge trigger: it fires only on the transition from released to held,
+        // and the released edge is the only thing that re-arms it.
+        if (inputJump) {
+            if (jumpReleased && player.tryJump()) {
+                jumpReleased = false;
+            }
+        } else {
+            jumpReleased = true;
+            player.releaseJump();
         }
 
         player.update(deltaSeconds, inputLeft, inputRight, inputJump);
 
+        // The player respawns at the start of the stage on death, so the camera must snap
+        // back with them instead of being left behind.
+        if (player.getDeathCount() != lastDeathCount) {
+            lastDeathCount = player.getDeathCount();
+            camera.reset();
+        }
+
         if (player.getLives() <= 0) {
+            commitScore();
             gameState = STATE_GAME_OVER;
             stateTimer = 0f;
             return;
@@ -455,11 +612,14 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
             timeLeft--;
             if (timeLeft <= 0) {
                 timeLeft = 0;
+                // Running out of time costs a life and restarts the stage timer.
                 player.loseLife();
+                lastDeathCount = player.getDeathCount();
                 player.teleport(Player.startX(), Player.startY());
                 camera.reset();
                 timeLeft = STARTING_TIME;
                 if (player.getLives() <= 0) {
+                    commitScore();
                     gameState = STATE_GAME_OVER;
                     stateTimer = 0f;
                 }
@@ -508,6 +668,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
 
         if (player.getLives() <= 0) {
+            commitScore();
             gameState = STATE_GAME_OVER;
             stateTimer = 0f;
         }
@@ -808,26 +969,37 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setTextSize(9f);
 
+        // The shadow is drawn at a whole logical pixel offset with anti-aliasing off. A
+        // half-pixel offset with anti-aliasing made the glyphs look doubled at this font size.
+        shadowPaint.setTextSize(9f);
+        shadowPaint.setTextAlign(Paint.Align.LEFT);
+        shadowPaint.setAlpha(255);
+
         String score = "SCORE " + player.getScore();
         String coins = "COINS " + player.getCoins();
         String lives = "LIVES " + Math.max(0, player.getLives());
         String time = "TIME " + timeLeft;
 
-        canvas.drawText(score, 12.5f, 12.5f, shadowPaint);
-        canvas.drawText(score, 12f, 12f, textPaint);
+        // LIVES sits left of centre and TIME right-aligned short of the pause button, so the
+        // three HUD groups never collide with each other or with the pause control.
+        drawTextShadowed(canvas, score, 12f, 12f, Paint.Align.LEFT);
 
-        canvas.drawText(coins, 12.5f, 24.5f, shadowPaint);
-        canvas.drawText(coins, 12f, 24f, textPaint);
+        drawTextShadowed(canvas, coins, 12f, 24f, Paint.Align.LEFT);
 
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText(lives, VIEW_WIDTH / 2f + 0.5f, 12.5f, shadowPaint);
-        canvas.drawText(lives, VIEW_WIDTH / 2f, 12f, textPaint);
+        drawTextShadowed(canvas, lives, VIEW_WIDTH * 0.45f, 12f, Paint.Align.CENTER);
 
-        textPaint.setTextAlign(Paint.Align.RIGHT);
-        canvas.drawText(time, VIEW_WIDTH - 11.5f, 12.5f, shadowPaint);
-        canvas.drawText(time, VIEW_WIDTH - 12f, 12f, textPaint);
+        drawTextShadowed(canvas, time, VIEW_WIDTH - PAUSE_BTN_SIZE - PAUSE_BTN_MARGIN * 3f, 12f,
+                Paint.Align.RIGHT);
 
         textPaint.setTextAlign(Paint.Align.LEFT);
+    }
+
+    /** Draws a HUD string with its drop shadow at a one pixel offset. */
+    private void drawTextShadowed(Canvas canvas, String text, float x, float y, Paint.Align align) {
+        textPaint.setTextAlign(align);
+        shadowPaint.setTextAlign(align);
+        canvas.drawText(text, x + 1f, y + 1f, shadowPaint);
+        canvas.drawText(text, x, y, textPaint);
     }
 
     /** Draws the on-screen control hints so the touch mapping is discoverable. */
@@ -853,6 +1025,15 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
         canvas.drawText("<", 29f, VIEW_HEIGHT - 16f, textPaint);
         canvas.drawText(">", 67f, VIEW_HEIGHT - 16f, textPaint);
         canvas.drawText("JUMP", jumpCx, jumpCy + 3.5f, textPaint);
+
+        // Pause button.
+        float pauseX = VIEW_WIDTH - PAUSE_BTN_MARGIN - PAUSE_BTN_SIZE;
+        float pauseY = PAUSE_BTN_MARGIN;
+        drawButtonRect(canvas, pauseX, pauseY, PAUSE_BTN_SIZE, PAUSE_BTN_SIZE, userPaused);
+        fillPaint.setColor(COLOR_HUD_TEXT);
+        canvas.drawRect(pauseX + 6f, pauseY + 5f, pauseX + 8f, pauseY + 15f, fillPaint);
+        canvas.drawRect(pauseX + 12f, pauseY + 5f, pauseX + 14f, pauseY + 15f, fillPaint);
+
         textPaint.setTextAlign(Paint.Align.LEFT);
     }
 
@@ -873,9 +1054,7 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         switch (gameState) {
             case STATE_MENU:
-                textPaint.setTextSize(26f);
-                canvas.drawText("SUPER MARIO", VIEW_WIDTH / 2f + 1f, 80f + 1f, shadowPaint);
-                canvas.drawText("SUPER MARIO", VIEW_WIDTH / 2f, 80f, textPaint);
+                overlayTitle(canvas, "SUPER MARIO", 80f, 26f);
 
                 textPaint.setTextSize(11f);
                 canvas.drawText("A Canvas + SurfaceView platformer", VIEW_WIDTH / 2f, 102f, textPaint);
@@ -884,30 +1063,65 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 textPaint.setTextSize(9f);
                 canvas.drawText("Left side: < > to walk    Right side: JUMP", VIEW_WIDTH / 2f, 152f, textPaint);
                 canvas.drawText("Stomp enemies, grab coins, reach the flag", VIEW_WIDTH / 2f, 168f, textPaint);
+                if (bestScore > 0) {
+                    canvas.drawText("Best score " + bestScore, VIEW_WIDTH / 2f, 190f, textPaint);
+                }
+                break;
+            case STATE_PAUSED:
+                overlayTitle(canvas, "PAUSED", 104f, 24f);
+                textPaint.setTextSize(11f);
+                canvas.drawText("Tap the pause button to resume", VIEW_WIDTH / 2f, 130f, textPaint);
+                canvas.drawText("Hold BACK to leave the game", VIEW_WIDTH / 2f, 146f, textPaint);
                 break;
             case STATE_GAME_OVER:
-                textPaint.setTextSize(24f);
-                canvas.drawText("GAME OVER", VIEW_WIDTH / 2f + 1f, 101f, shadowPaint);
-                canvas.drawText("GAME OVER", VIEW_WIDTH / 2f, 100f, textPaint);
+                overlayTitle(canvas, "GAME OVER", 100f, 24f);
                 textPaint.setTextSize(11f);
-                canvas.drawText("Score " + player.getScore() + "   Coins " + player.getCoins(),
+                canvas.drawText("Score " + player.getScore() + "    Coins " + player.getCoins(),
                         VIEW_WIDTH / 2f, 126f, textPaint);
+                if (newBestScore) {
+                    canvas.drawText("NEW BEST SCORE!", VIEW_WIDTH / 2f, 142f, textPaint);
+                } else if (bestScore > 0) {
+                    canvas.drawText("Best " + bestScore, VIEW_WIDTH / 2f, 142f, textPaint);
+                }
                 if (stateTimer > 0.4f) {
-                    canvas.drawText("Tap to play again", VIEW_WIDTH / 2f, 148f, textPaint);
+                    canvas.drawText("Tap to play again", VIEW_WIDTH / 2f, 162f, textPaint);
                 }
                 break;
             case STATE_LEVEL_CLEAR:
-                textPaint.setTextSize(24f);
-                canvas.drawText("LEVEL CLEAR!", VIEW_WIDTH / 2f + 1f, 101f, shadowPaint);
-                canvas.drawText("LEVEL CLEAR!", VIEW_WIDTH / 2f, 100f, textPaint);
+                overlayTitle(canvas, "LEVEL CLEAR!", 100f, 24f);
                 textPaint.setTextSize(12f);
                 canvas.drawText("Final score " + player.getScore(), VIEW_WIDTH / 2f, 128f, textPaint);
+                break;
+            case STATE_VICTORY:
+                overlayTitle(canvas, "YOU WIN!", 96f, 26f);
+                textPaint.setTextSize(12f);
+                canvas.drawText("Final score " + player.getScore(), VIEW_WIDTH / 2f, 124f, textPaint);
+                canvas.drawText("Coins collected " + player.getCoins(), VIEW_WIDTH / 2f, 140f, textPaint);
+                if (newBestScore) {
+                    canvas.drawText("NEW BEST SCORE!", VIEW_WIDTH / 2f, 158f, textPaint);
+                } else if (bestScore > 0) {
+                    canvas.drawText("Best " + bestScore, VIEW_WIDTH / 2f, 158f, textPaint);
+                }
+                if (stateTimer > 0.4f) {
+                    canvas.drawText("Tap to play again", VIEW_WIDTH / 2f, 178f, textPaint);
+                }
                 break;
             default:
                 break;
         }
 
         textPaint.setTextAlign(Paint.Align.LEFT);
+    }
+
+    /** Draws a large centred banner title with a drop shadow. */
+    private void overlayTitle(Canvas canvas, String title, float y, float size) {
+        textPaint.setTextSize(size);
+        shadowPaint.setTextSize(size);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        shadowPaint.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText(title, VIEW_WIDTH / 2f + 1f, y + 1f, shadowPaint);
+        canvas.drawText(title, VIEW_WIDTH / 2f, y, textPaint);
+        textPaint.setTextSize(11f);
     }
 
     // ----------------------------------------------------------------- thread --
@@ -948,14 +1162,13 @@ final class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
                 long now = System.nanoTime();
                 float deltaSeconds = lastFrameNanos == 0L
-                        ? 1f / 60f
+                        ? FIXED_STEP
                         : (now - lastFrameNanos) / 1_000_000_000f;
                 lastFrameNanos = now;
-                if (deltaSeconds > 1f / 30f) {
-                    deltaSeconds = 1f / 30f;
-                }
 
-                updateWorld(deltaSeconds);
+                // Fixed timestep: physics advances in constant 1/60 s slices regardless of the
+                // display refresh rate, so 120 Hz panels play at the same speed as 60 Hz ones.
+                stepSimulation(deltaSeconds);
                 updateFloatingTexts(deltaSeconds);
 
                 Canvas canvas = null;
