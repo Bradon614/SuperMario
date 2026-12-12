@@ -19,6 +19,7 @@ import android.view.WindowManager;
 public class MainActivity extends Activity {
 
     private GameView gameView;
+    private Audio audio;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -29,7 +30,13 @@ public class MainActivity extends Activity {
         // this call and only attached to the window later, in onPostResume().
         requestLayoutNoLimits();
 
-        gameView = new GameView(this);
+        // Synthesise the sounds off the UI thread; the game plays fine while it renders.
+        audio = new Audio();
+        Thread prep = new Thread(audio::prepare, "audio-prepare");
+        prep.setDaemon(true);
+        prep.start();
+
+        gameView = new GameView(this, audio);
         setContentView(gameView);
     }
 
@@ -96,6 +103,14 @@ public class MainActivity extends Activity {
                         | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_FULLSCREEN
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (audio != null) {
+            audio.release();
+        }
     }
 
     /**

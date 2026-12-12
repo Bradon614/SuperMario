@@ -28,7 +28,7 @@ final class Camera {
     /** Centres the viewport on the given target without clamping beyond the level. */
     void setCenter(float targetCenterX) {
         float desired = targetCenterX - viewportWidth / 2f;
-        float maxX = Level.WIDTH_PX - viewportWidth;
+        float maxX = Level.widthPx() - viewportWidth;
         if (maxX < 0f) {
             maxX = 0f;
         }

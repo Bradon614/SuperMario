@@ -19,6 +19,7 @@ final class Goomba {
 
     private boolean alive = true;
     private boolean squashed;
+    private boolean stomped;
     private float squashTimer;
     private float animTimer;
 
@@ -61,20 +62,36 @@ final class Goomba {
         }
 
         // Fall out of the world: remove silently.
-        if (y > Level.HEIGHT_PX + 64f) {
+        if (y > Level.heightPx() + 64f) {
             alive = false;
             return;
         }
 
         if (alive && Player.overlaps(x, y, WIDTH, HEIGHT, player)) {
-            if (player.isFalling() && player.getBottom() - y < 10f) {
+            // Stomp when the player is descending and its feet are at or above this enemy's
+            // head. A strict rectangle test is not enough: landing on an enemy leaves the
+            // player's feet exactly on the enemy's top edge, which is not a positive overlap.
+            if (player.isFalling() && player.getBottom() <= y + STOMP_TOLERANCE) {
                 squash();
                 player.bounce();
                 player.addScore(100);
+                stomped = true;
             } else {
                 player.hurt();
             }
         }
+    }
+
+    /** How far the player's feet may be below an enemy's head and still count as a stomp. */
+    private static final float STOMP_TOLERANCE = 9f;
+
+    /** @return true exactly once after this enemy has been stomped, for one-shot reactions */
+    boolean consumeStomped() {
+        if (stomped) {
+            stomped = false;
+            return true;
+        }
+        return false;
     }
 
     private boolean onGround() {

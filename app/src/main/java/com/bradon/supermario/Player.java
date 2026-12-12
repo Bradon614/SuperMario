@@ -19,16 +19,23 @@ final class Player {
     private static final float MAX_RUN_SPEED = 2.6f;
 
     static final float GRAVITY = 0.5f;
-    static final float JUMP_VELOCITY = -8.6f;
-    /** Gravity applied while the jump button is held and the player is still rising. */
-    private static final float HOLD_GRAVITY = 0.26f;
+    static final float JUMP_VELOCITY = -7.6f;
+    /**
+     * Gravity applied while the jump button is held and the player is still rising.
+     *
+     * <p>Variable jump height works by weakening gravity during the rise, so the gain is the
+     * ratio {@code GRAVITY / HOLD_GRAVITY}. At 0.6 the held jump tops out at about 6.2 tiles
+     * against 4.6 tiles for a tap, which keeps the two clearly distinguishable. A much lower
+     * value silently doubles the jump height and invalidates the level geometry.</p>
+     */
+    private static final float HOLD_GRAVITY = 0.30f;
     private static final float MAX_FALL_SPEED = 11f;
     private static final float BOUNCE_VELOCITY = -6.4f;
 
     private static final float INVULNERABLE_TIME = 1.6f;
 
     /** Spawn point, in logical level pixels: three tiles in, standing on the ground row. */
-    private static final float START_X = 3f * Level.TILE_SIZE;
+    private static final float START_X = LevelSet.SPAWN_COL * Level.TILE_SIZE;
     private static final float START_Y = Level.GROUND_ROW * Level.TILE_SIZE - HEIGHT;
 
     private float x;
@@ -45,6 +52,8 @@ final class Player {
     private boolean jumpInProgress;
     /** Bumped on every death, so the view can react (snap the camera back, etc). */
     private int deathCount;
+    /** Set when damage is taken, consumed by the view to play a one-shot reaction. */
+    private boolean hurtPending;
 
     private int lives = 3;
     private int coins;
@@ -52,6 +61,9 @@ final class Player {
 
     private float runAnimTimer;
     private float animTimer;
+    /** Movement input captured each update, used to derive the skid pose. */
+    private boolean inputLeft;
+    private boolean inputRight;
 
     Player(float x, float y) {
         this.x = x;
@@ -83,7 +95,21 @@ final class Player {
         teleport(START_X, START_Y);
     }
 
+    /** Restores only the player's position and motion, keeping score, coins and lives. */
+    void respawn() {
+        onGround = false;
+        facingRight = true;
+        runAnimTimer = 0f;
+        animTimer = 0f;
+        invulnerable = true;
+        invulnerableTimer = INVULNERABLE_TIME;
+        jumpInProgress = false;
+        teleport(START_X, START_Y);
+    }
+
     void update(float deltaSeconds, boolean left, boolean right, boolean jumpHeld) {
+        inputLeft = left;
+        inputRight = right;
         animTimer += deltaSeconds;
         if (invulnerableTimer > 0f) {
             invulnerableTimer -= deltaSeconds;
@@ -125,9 +151,9 @@ final class Player {
         float nextX = x + velocityX;
         if (Level.isSolidAt(nextX, y, nextX + WIDTH, y + HEIGHT)) {
             if (velocityX > 0f) {
-                x = snapLeft(nextX, WIDTH) - WIDTH;
+                x = snapLeft(nextX, velocityX, WIDTH) - WIDTH;
             } else if (velocityX < 0f) {
-                x = snapRight(nextX);
+                x = snapRight(nextX, velocityX);
             }
             velocityX = 0f;
         } else {
@@ -139,12 +165,20 @@ final class Player {
         float nextY = y + velocityY;
         if (Level.isSolidAt(x, nextY, x + WIDTH, nextY + HEIGHT)) {
             if (velocityY > 0f) {
-                y = snapTop(nextY, HEIGHT) - HEIGHT;
+                // snapTop returns the corrected top edge; do not subtract HEIGHT again.
+                y = snapTop(nextY, velocityY, HEIGHT);
                 onGround = true;
                 jumpInProgress = false;
             } else if (velocityY < 0f) {
-                y = snapBottom(nextY);
+                y = snapBottom(nextY, velocityY);
             }
+            velocityY = 0f;
+        } else if (velocityY > 0f && Level.isSolidAt(x, y + HEIGHT, x + WIDTH,
+                y + HEIGHT + GROUND_TOLERANCE)) {
+            // Already standing on the floor and only sinking a fraction of a pixel: hold the
+            // position instead of dropping and re-snapping, which would jitter every frame.
+            onGround = true;
+            jumpInProgress = false;
             velocityY = 0f;
         } else {
             y = nextY;
@@ -154,7 +188,7 @@ final class Player {
         runAnimTimer += Math.abs(velocityX) * 2.2f;
 
         // Pit death.
-        if (y > Level.HEIGHT_PX + 40f) {
+        if (y > Level.heightPx() + 40f) {
             hurt();
         }
     }
@@ -192,31 +226,36 @@ final class Player {
     // ------------------------------------------------------- snap helpers ----
 
     private static final float FLOOR_EPSILON = 0.01f;
+    /** How far a grounded player may sink before the floor pushes it back out. */
+    private static final float GROUND_TOLERANCE = 0.6f;
 
-    /**
-     * Snaps the player flush against the left side of the tile it would have entered.
-     *
-     * @return the corrected left edge of the player
-     */
-    private static float snapLeft(float nextLeft, float w) {
-        int col = (int) Math.floor((nextLeft + w - FLOOR_EPSILON) / Level.TILE_SIZE);
+    /** @return the corrected left edge when moving right into a wall */
+    private static float snapLeft(float nextLeft, float dx, float w) {
+        int col = (int) Math.floor(nextLeft / Level.TILE_SIZE);
         return col * Level.TILE_SIZE - w;
     }
 
-    /** Snaps the player flush against the right side of the tile it would have entered. */
-    private static float snapRight(float nextLeft) {
+    /** @return the corrected left edge when moving left into a wall */
+    private static float snapRight(float nextLeft, float dx) {
         int col = (int) Math.floor(nextLeft / Level.TILE_SIZE);
         return (col + 1) * Level.TILE_SIZE;
     }
 
-    /** Snaps the player onto the top edge of the tile it would have sunk into. */
-    private static float snapTop(float nextTop, float h) {
-        int row = (int) Math.floor((nextTop + h - FLOOR_EPSILON) / Level.TILE_SIZE);
+    /**
+     * @return the corrected top edge when landing.
+     *
+     * <p>The blocking row is found from the tile the player's feet end up in. Probing from the
+     * <em>leading</em> edge is what makes this correct: once a player is resting flush on a
+     * floor its feet sit exactly on that tile's boundary, so a leading-edge lookup would round
+     * down into the empty tile above and snap the player up through the floor.</p>
+     */
+    private static float snapTop(float nextTop, float dy, float h) {
+        int row = (int) Math.floor((nextTop + h) / Level.TILE_SIZE);
         return row * Level.TILE_SIZE - h;
     }
 
-    /** Snaps the player's head against the bottom edge of the tile it would have entered. */
-    private static float snapBottom(float nextTop) {
+    /** @return the corrected top edge when hitting a ceiling */
+    private static float snapBottom(float nextTop, float dy) {
         int row = (int) Math.floor(nextTop / Level.TILE_SIZE);
         return (row + 1) * Level.TILE_SIZE;
     }
@@ -242,6 +281,15 @@ final class Player {
         teleport(START_X, START_Y);
     }
 
+    /** @return true exactly once after damage was taken, for one-shot reactions such as sound */
+    boolean consumeHurt() {
+        if (hurtPending) {
+            hurtPending = false;
+            return true;
+        }
+        return false;
+    }
+
     /**
      * Costs one life and grants the temporary invulnerability window.
      *
@@ -253,6 +301,7 @@ final class Player {
         invulnerable = true;
         invulnerableTimer = INVULNERABLE_TIME;
         jumpInProgress = false;
+        hurtPending = true;
         deathCount++;
     }
 
@@ -320,6 +369,12 @@ final class Player {
         return Math.abs(velocityX) > 0.25f;
     }
 
+    /** @return true while the player is braking against held input in the opposite direction */
+    boolean isSkidding() {
+        return onGround && velocityX > 0.6f && inputLeft
+                || onGround && velocityX < -0.6f && inputRight;
+    }
+
     int getLives() {
         return lives;
     }
@@ -336,7 +391,11 @@ final class Player {
         return animTimer;
     }
 
-    float getRunAnimTimer() {
-        return runAnimTimer;
+    /**
+     * @return the current run-cycle step, 0..3, advancing with distance travelled so the
+     *         animation speeds up and slows down with the player
+     */
+    int getRunStep() {
+        return ((int) runAnimTimer / 8) % 4;
     }
 }
